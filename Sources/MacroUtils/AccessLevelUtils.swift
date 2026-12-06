@@ -17,7 +17,7 @@ extension EnumDeclSyntax {
             case .keyword(.public): return "public"
             case .keyword(.internal): return "internal"
             case .keyword(.fileprivate): return "fileprivate"
-            case .keyword(.private): return "private"
+            case .keyword(.private): return "fileprivate"
             default: continue
             }
         }
@@ -38,7 +38,7 @@ extension StructDeclSyntax {
             case .keyword(.public): return "public"
             case .keyword(.internal): return "internal"
             case .keyword(.fileprivate): return "fileprivate"
-            case .keyword(.private): return "private"
+            case .keyword(.private): return "fileprivate"
             default: continue
             }
         }

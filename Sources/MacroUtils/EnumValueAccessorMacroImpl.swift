@@ -21,7 +21,7 @@ public func extEnumMacroExtension(
         throw EnumMacroError.requiresEnum
     }
     let accessLevel = enumDecl.accessLevel
-    let branches = try enumDecl.extractBranches()
+    let branches = try enumDecl.extractBranches(attributeNames: ["FormUIIgnored", "FormUIConfig"])
     guard !branches.isEmpty else {
         return []
     }
@@ -29,9 +29,15 @@ public func extEnumMacroExtension(
     var extensions: [ExtensionDeclSyntax] = []
     let valueAccessors = createValueAccessors(from: branches, accessLevel: accessLevel)
     if !valueAccessors.isEmpty {
-        let accessorExtension = try ExtensionDeclSyntax("\(raw: accessLevel)extension \(type.trimmed)") {
+        let extAccessPrefix = (accessLevel == "fileprivate " || accessLevel == "private ") ? "" : accessLevel
+        let memberAccessPrefix = (accessLevel == "fileprivate " || accessLevel == "private ") ? accessLevel : ""
+        let accessorExtension = try ExtensionDeclSyntax("\(raw: extAccessPrefix)extension \(type.trimmed)") {
             for declaration in valueAccessors {
-                declaration
+                if memberAccessPrefix.isEmpty {
+                    declaration
+                } else {
+                    DeclSyntax("\(raw: memberAccessPrefix)\(declaration)")
+                }
             }
         }
         extensions.append(accessorExtension)
@@ -57,6 +63,19 @@ public func extEnumMacroExtension(
         addConformance: !explicitlyDeclaresCodable
     )
     extensions.append(contentsOf: [caseNameExtension, allCasesExtension, codableExtension])
+    if !enumDecl.memberBlock.members.hasFormUISchemaProperty {
+        let explicitlyDeclaresFormUISchemaProviding = enumDecl.inheritanceClause?.inheritedTypes.contains {
+            $0.type.trimmedDescription == "FormUISchemaProviding"
+        } ?? false
+        let schemaExtension = try createEnumSchemaExtension(
+            for: type,
+            enumDecl: enumDecl,
+            accessLevel: accessLevel,
+            branches: branches,
+            addConformance: !explicitlyDeclaresFormUISchemaProviding
+        )
+        extensions.append(schemaExtension)
+    }
     return extensions
 }
 
@@ -107,13 +126,14 @@ func createCaseNameExtension(
         """
     }.joined(separator: "\n")
     
+    let inlinableAttr = (accessLevel == "fileprivate " || accessLevel == "private ") ? "" : "@inlinable "
     let extHeader: SyntaxNodeString = addConformance
         ? "extension \(type.trimmed): CaseNameProviding"
         : "extension \(type.trimmed)"
     return try ExtensionDeclSyntax(extHeader) {
         DeclSyntax(
             """
-            @inlinable \(raw: accessLevel)var caseName: String {
+            \(raw: inlinableAttr)\(raw: accessLevel)var caseName: String {
                 get {
                     switch self {
             \(raw: getterBranches)
@@ -132,7 +152,7 @@ func createCaseNameExtension(
         )
         DeclSyntax(
             """
-            @inlinable \(raw: accessLevel)var displayName: String {
+            \(raw: inlinableAttr)\(raw: accessLevel)var displayName: String {
                 switch self {
             \(raw: displayBranches)
                 }
@@ -169,6 +189,7 @@ func createAllCasesExtension(
 }
 
 func createValueAccessors(from branches: [CaseBranch], accessLevel: String) -> [DeclSyntax] {
+    let inlinableAttr = (accessLevel == "fileprivate " || accessLevel == "private ") ? "" : "@inlinable "
     return branches.flatMap { branch in
         switch branch.parameter {
         case .empty:
@@ -178,7 +199,7 @@ func createValueAccessors(from branches: [CaseBranch], accessLevel: String) -> [
             let propertyName = "\(branch.caseName.text.unbackticked)Value"
             let argPrefix = label.map { "\($0.text.unbackticked): " } ?? ""
             return [DeclSyntax(stringLiteral: """
-            @inlinable var \(propertyName): \(type)? {
+            \(inlinableAttr)var \(propertyName): \(type)? {
                 get {
                     if \(branch.casePattern) = self {
                         return value
@@ -201,7 +222,7 @@ func createValueAccessors(from branches: [CaseBranch], accessLevel: String) -> [
                     .map { "let \(branch.caseName.text.unbackticked)Value\($0.element.name.text.unbackticked.camelCaseToWords(seprator: ""))" }
                 
                 return DeclSyntax(stringLiteral: """
-                @inlinable var \(propertyName): \(param.type)? {
+                \(inlinableAttr)var \(propertyName): \(param.type)? {
                     get {
                         if \(branch.casePatternWithWildcards(except: index)) = self {
                             return value\(index)

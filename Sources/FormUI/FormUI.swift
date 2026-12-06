@@ -1,7 +1,7 @@
 @_exported import SwiftUI
 @_exported import FormUICore
 
-@attached(extension, conformances: FormUIProviding, Codable, CaseIterable, CaseNameProviding, names: arbitrary)
+@attached(extension, conformances: FormUIProviding, FormUISchemaProviding, Codable, CaseIterable, CaseNameProviding, names: arbitrary)
 public macro FormUI() = #externalMacro(
     module: "FormUIMacros",
     type: "FormUIMacro"
@@ -19,7 +19,7 @@ public macro FormUIConfig(index: Int? = nil, _ config: FormUIConfig...) = #exter
     type: "FormUIConfigMacro"
 )
 
-@attached(extension, conformances: Codable, CaseIterable, CaseNameProviding, names: arbitrary)
+@attached(extension, conformances: FormUISchemaProviding, Codable, CaseIterable, CaseNameProviding, names: arbitrary)
 public macro ExtEnum() = #externalMacro(
     module: "FormUIMacros",
     type: "ExtEnumMacro"

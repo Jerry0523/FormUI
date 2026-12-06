@@ -90,6 +90,21 @@ public struct CaseBranch {
     public let parameter: CaseParameter
     public let extraArguments: [AttributeArgument]
     public let isIndirect: Bool
+    public let singleParamName: TokenSyntax?
+    
+    public init(
+        caseName: TokenSyntax,
+        parameter: CaseParameter,
+        extraArguments: [AttributeArgument],
+        isIndirect: Bool,
+        singleParamName: TokenSyntax? = nil
+    ) {
+        self.caseName = caseName
+        self.parameter = parameter
+        self.extraArguments = extraArguments
+        self.isIndirect = isIndirect
+        self.singleParamName = singleParamName
+    }
     
     private func wrapIfIndirect(_ expr: String) -> String {
         isIndirect ? "AnyView(\(expr))" : expr
@@ -317,6 +332,11 @@ extension EnumCaseDeclSyntax {
                 } else {
                     nil
                 }
+                let singleParamName: TokenSyntax? = if let secondName = param.secondName, secondName.tokenKind != .wildcard {
+                    secondName.trimmed
+                } else {
+                    label
+                }
                 return CaseBranch(
                     caseName: caseName,
                     parameter: .single(
@@ -325,7 +345,8 @@ extension EnumCaseDeclSyntax {
                         defaultValue: param.defaultValue?.value.trimmed
                     ),
                     extraArguments: extraArguments,
-                    isIndirect: isIndirect
+                    isIndirect: isIndirect,
+                    singleParamName: singleParamName
                 )
                 
             default:

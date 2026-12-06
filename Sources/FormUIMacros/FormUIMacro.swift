@@ -370,8 +370,23 @@ public struct FormUIMacro: ExtensionMacro {
             properties: properties,
             addConformance: !explicitlyDeclaresCodable
         )
+        
+        var result = [extensionDecl, codableExtension]
+        if !structDecl.memberBlock.members.hasFormUISchemaProperty {
+            let explicitlyDeclaresFormUISchemaProviding = structDecl.inheritanceClause?.inheritedTypes.contains {
+                $0.type.trimmedDescription == "FormUISchemaProviding"
+            } ?? false
+            let schemaExtension = try createStructSchemaExtension(
+                for: type.trimmed,
+                structDecl: structDecl,
+                accessLevel: accessLevel,
+                properties: properties,
+                addConformance: !explicitlyDeclaresFormUISchemaProviding
+            )
+            result.append(schemaExtension)
+        }
                 
-        return [extensionDecl, codableExtension]
+        return result
     }
     
     private struct StoredProp {
