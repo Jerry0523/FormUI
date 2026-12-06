@@ -78,9 +78,10 @@ public struct FormUIMacro: ExtensionMacro {
         ) throws -> ExtensionDeclSyntax {
             let typeConfigs = extractTypeLevelConfigs(from: enumDecl)
             let mergedConfigsExpr = typeConfigs.isEmpty ? "configs" : "[\(typeConfigs)] + configs"
+            let enumIsIndirect = enumDecl.isIndirectEnum
             let branches = try cases
                 .flatMap {
-                    try $0.extractBranches(attributeNames: ["FormUIIgnored", "FormUIConfig"])
+                    try $0.extractBranches(attributeNames: ["FormUIIgnored", "FormUIConfig"], enumIsIndirect: enumIsIndirect)
                 }
             
             let propertyExp: String

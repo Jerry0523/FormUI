@@ -89,6 +89,11 @@ public struct CaseBranch {
     public let caseName: TokenSyntax
     public let parameter: CaseParameter
     public let extraArguments: [AttributeArgument]
+    public let isIndirect: Bool
+    
+    private func wrapIfIndirect(_ expr: String) -> String {
+        isIndirect ? "AnyView(\(expr))" : expr
+    }
     
     public func actionViewPattern() throws -> String {
         switch parameter {
@@ -99,13 +104,15 @@ public struct CaseBranch {
                 return "                EmptyView()"
             }
             let configArg = extraArguments.attribute(named: "FormUIConfig").last
+            let accessorName = "\(caseName.text.unbackticked)Value"
+            let keyPathItem = ".keyPath(\\Self.\(accessorName))"
             let configs = configArg?.flattenedString() ?? ""
-            let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
+            let configsList = configs.isEmpty ? "[\(keyPathItem)]" : "[\(configs), \(keyPathItem)]"
             let nonNilCall = defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
             if configArg?.isLiftToHeader == true {
-                return "                \(type).makeLiftedHeaderView(value.\(caseName.text.unbackticked)Value.\(nonNilCall), configList: \(configsList))"
+                return "                \(wrapIfIndirect("\(type).makeLiftedHeaderView(value.\(accessorName).\(nonNilCall), configList: \(configsList))"))"
             }
-            return "                \(type).makeActionView(value.\(caseName.text.unbackticked)Value.\(nonNilCall), configList: \(configsList))"
+            return "                \(wrapIfIndirect("\(type).makeActionView(value.\(accessorName).\(nonNilCall), configList: \(configsList))"))"
         case .multi(let params):
             let configMap = try extraArguments
                 .attribute(named: "FormUIConfig")
@@ -124,10 +131,11 @@ public struct CaseBranch {
             return liftedElements
                 .map { (element, arg) in
                     let propertyName = "\(caseName.text.unbackticked)Value\(element.name.text.unbackticked.camelCaseToWords(seprator: ""))"
+                    let keyPathItem = ".keyPath(\\Self.\(propertyName))"
                     let nonNilCall = element.defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
                     let configs = arg.flattenedString()
-                    let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
-                    return "                \(element.type).makeLiftedHeaderView(value.\(propertyName).\(nonNilCall), configList: \(configsList))"
+                    let configsList = configs.isEmpty ? "[\(keyPathItem)]" : "[\(configs), \(keyPathItem)]"
+                    return "                \(wrapIfIndirect("\(element.type).makeLiftedHeaderView(value.\(propertyName).\(nonNilCall), configList: \(configsList))"))"
                 }
                 .joined(separator: "\n")
         }
@@ -144,19 +152,20 @@ public struct CaseBranch {
             let configArg = extraArguments.attribute(named: "FormUIConfig").last
             let nonNilCall = defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
             let accessorName = "\(caseName.text.unbackticked)Value"
+            let keyPathItem = ".keyPath(\\Self.\(accessorName))"
             let configs = configArg?.flattenedString() ?? ""
             if configArg?.isLiftToHeader == true {
-                let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
+                let configsList = configs.isEmpty ? "[\(keyPathItem)]" : "[\(configs), \(keyPathItem)]"
                 return """
                         NestedContentContainer(isIndented: !configs.isEnumPickerDisabled) {
-                            \(type).makeLiftedBodyView(value.\(accessorName).\(nonNilCall), level: level + 1, configList: \(configsList))
+                            \(wrapIfIndirect("\(type).makeLiftedBodyView(value.\(accessorName).\(nonNilCall), level: level + 1, configList: \(configsList))"))
                         }
                 """
             }
-            let configsArg = configs.isEmpty ? "" : ", configs: \(configs)"
+            let configsArg = configs.isEmpty ? ", configs: \(keyPathItem)" : ", configs: \(configs), \(keyPathItem)"
             return """
                         NestedContentContainer(isIndented: !configs.isEnumPickerDisabled) {
-                            \(type).makeFormUI(value.\(accessorName).\(nonNilCall), level: level + 1\(configsArg))
+                            \(wrapIfIndirect("\(type).makeFormUI(value.\(accessorName).\(nonNilCall), level: level + 1\(configsArg))"))
                         }
             """
         case .multi(let params):
@@ -191,16 +200,17 @@ public struct CaseBranch {
             let body = configuredElements
                 .map { (element, arg) in
                     let propertyName = "\(caseName.text.unbackticked)Value\(element.name.text.unbackticked.camelCaseToWords(seprator: ""))"
+                    let keyPathItem = ".keyPath(\\Self.\(propertyName))"
                     let nonNilCall = element.defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
                     let itemExpr: String
                     if arg?.isLiftToHeader == true {
                         let configs = arg?.flattenedString() ?? ""
-                        let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
-                        itemExpr = "\(element.type).makeLiftedBodyView(value.\(propertyName).\(nonNilCall), level: level + 1, configList: \(configsList))"
+                        let configsList = configs.isEmpty ? "[\(keyPathItem)]" : "[\(configs), \(keyPathItem)]"
+                        itemExpr = wrapIfIndirect("\(element.type).makeLiftedBodyView(value.\(propertyName).\(nonNilCall), level: level + 1, configList: \(configsList))")
                     } else {
                         var configString = arg?.flattenedString() ?? ""
                         configString.appendLabelIfNeeded(element.name.text)
-                        itemExpr = "\(element.type).makeFormUI(value.\(propertyName).\(nonNilCall), level: level + 1, configs: \(configString))"
+                        itemExpr = wrapIfIndirect("\(element.type).makeFormUI(value.\(propertyName).\(nonNilCall), level: level + 1, configs: \(configString), \(keyPathItem))")
                     }
                     return """
                                     if !configs.ignoredNames.contains("\(element.name.text.unbackticked)") {
@@ -266,19 +276,25 @@ extension WithAttributesSyntax {
 
 extension EnumDeclSyntax {
     
+    public var isIndirectEnum: Bool {
+        modifiers.contains { $0.name.tokenKind == .keyword(.indirect) }
+    }
+    
     public func extractBranches(attributeNames: [String] = []) throws -> [CaseBranch] {
-        try memberBlock
+        let enumIndirect = isIndirectEnum
+        return try memberBlock
             .members
             .compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }
             .flatMap {
-                try $0.extractBranches(attributeNames: attributeNames)
+                try $0.extractBranches(attributeNames: attributeNames, enumIsIndirect: enumIndirect)
             }
     }
 }
 
 extension EnumCaseDeclSyntax {
     
-    public func extractBranches(attributeNames: [String] = []) throws -> [CaseBranch] {
+    public func extractBranches(attributeNames: [String] = [], enumIsIndirect: Bool = false) throws -> [CaseBranch] {
+        let isIndirect = enumIsIndirect || modifiers.contains { $0.name.tokenKind == .keyword(.indirect) }
         let extraArguments = attributeNames
             .flatMap {
                 extractArguments(attributeName: $0) ?? []
@@ -286,11 +302,11 @@ extension EnumCaseDeclSyntax {
         return try elements.map { element in
             let caseName = element.name.trimmed
             guard let parameters = element.parameterClause?.parameters else {
-                return CaseBranch(caseName: caseName, parameter: .empty, extraArguments: extraArguments)
+                return CaseBranch(caseName: caseName, parameter: .empty, extraArguments: extraArguments, isIndirect: isIndirect)
             }
             switch parameters.count {
             case 0:
-                return CaseBranch(caseName: caseName, parameter: .empty, extraArguments: extraArguments)
+                return CaseBranch(caseName: caseName, parameter: .empty, extraArguments: extraArguments, isIndirect: isIndirect)
                 
             case 1:
                 guard let param = parameters.first else {
@@ -308,7 +324,8 @@ extension EnumCaseDeclSyntax {
                         type: param.type.trimmed,
                         defaultValue: param.defaultValue?.value.trimmed
                     ),
-                    extraArguments: extraArguments
+                    extraArguments: extraArguments,
+                    isIndirect: isIndirect
                 )
                 
             default:
@@ -323,7 +340,7 @@ extension EnumCaseDeclSyntax {
                         defaultValue: param.defaultValue?.value.trimmed
                     )
                 }
-                return CaseBranch(caseName: caseName, parameter: .multi(params: params), extraArguments: extraArguments)
+                return CaseBranch(caseName: caseName, parameter: .multi(params: params), extraArguments: extraArguments, isIndirect: isIndirect)
             }
         }
     }

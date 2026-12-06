@@ -254,6 +254,67 @@ enum TestEnum18: Equatable, Hashable {
     case multi(s: String, _ v: Int)
 }
 
+@FormUI
+nonisolated struct RecursiveTreeNode: DocumentCodable, DefaultValueProviding {
+    var name: String = "Node"
+    var children: [RecursiveTreeNode]? = nil
+
+    static let defaultValue = RecursiveTreeNode()
+}
+
+@FormUI
+nonisolated struct RecursiveModifier: DocumentCodable, DefaultValueProviding {
+    @FormUIIgnored
+    var id: UUID = UUID()
+    var value: Value = .opacity(1.0)
+
+    static let defaultValue = RecursiveModifier()
+
+    @FormUI
+    nonisolated enum Value: DocumentCodable {
+        case opacity(_ o: Float = 1.0)
+        case regional(_ r: RecursiveRegional)
+
+        static let defaultValue: Self = .opacity(1.0)
+    }
+}
+
+@FormUI
+nonisolated struct RecursiveRegional: DocumentCodable, DefaultValueProviding {
+    var modifiers: [RecursiveModifier] = []
+
+    static let defaultValue = RecursiveRegional()
+}
+
+@FormUI
+nonisolated enum RecursiveExpr: DocumentCodable, DefaultValueProviding {
+    case literal(_ value: Float = 0)
+    indirect case negate(_ inner: RecursiveExpr)
+    indirect case add(lhs: RecursiveExpr, rhs: RecursiveExpr)
+
+    static let defaultValue: Self = .literal(0)
+}
+
+@FormUI
+nonisolated enum CustomShapeKind: DocumentCodable {
+    case rect
+    case custom(_ id: UUID)
+
+    static let defaultValue: Self = .rect
+}
+
+struct CustomShapeIDPicker: CustomFormUIView {
+    @Binding var id: UUID
+
+    init(_ value: Binding<UUID>) {
+        self._id = value
+    }
+
+    var body: some View {
+        Text(id.uuidString)
+    }
+}
+
 @Suite("FormUI & ExtEnum Tests")
 struct FormUITests {
 
@@ -471,5 +532,52 @@ struct FormUITests {
         #expect(!FormUIRegistry.shared.hasCustomView(for: WholeCustomStruct.self))
         #expect(!FormUIRegistry.shared.hasCustomView(for: [GradientStop].self, keyPath: \CustomLinearGradient.stops))
         #expect(!FormUIRegistry.shared.hasActionView(for: [String].self, keyPath: \TestStruct9.actionTags))
+    }
+
+    @Test("Recursive models via Array, Optional, mutual recursion, and indirect enum do not overflow metadata")
+    @MainActor
+    func recursiveModelsDoNotOverflowMetadata() throws {
+        var tree = RecursiveTreeNode(name: "Root", children: [RecursiveTreeNode(name: "Child")])
+        let treeView = RecursiveTreeNode.makeFormUI(Binding(get: { tree }, set: { tree = $0 }), level: 0, configs: .label("Tree"))
+        #expect(!String(describing: type(of: treeView)).isEmpty)
+
+        var modifier = RecursiveModifier(value: .regional(RecursiveRegional(modifiers: [RecursiveModifier(value: .opacity(0.5))])))
+        let modView = RecursiveModifier.makeFormUI(Binding(get: { modifier }, set: { modifier = $0 }), level: 0, configs: .label("Modifier"))
+        #expect(!String(describing: type(of: modView)).isEmpty)
+
+        var expr = RecursiveExpr.add(lhs: .literal(1), rhs: .negate(.literal(2)))
+        let exprView = RecursiveExpr.makeFormUI(Binding(get: { expr }, set: { expr = $0 }), level: 0, configs: .label("Expr"))
+        let exprAction = RecursiveExpr.makeActionView(Binding(get: { expr }, set: { expr = $0 }), configList: [])
+        #expect(!String(describing: type(of: exprView)).isEmpty)
+        #expect(!String(describing: type(of: exprAction)).isEmpty)
+
+        let data = try JSONEncoder().encode(expr)
+        let decoded = try JSONDecoder().decode(RecursiveExpr.self, from: data)
+        #expect(decoded == expr)
+    }
+
+    @Test("Enum associated-value KeyPath registration via synthesized value accessors")
+    @MainActor
+    func enumAssociatedValueKeyPathRegistration() {
+        defer { FormUIUnregisterAllCustomViews() }
+        FormUIUnregisterAllCustomViews()
+
+        FormUIRegisterCustomView(CustomShapeIDPicker.self, for: \CustomShapeKind.customValue)
+        #expect(FormUIRegistry.shared.hasCustomView(for: UUID.self, keyPath: \CustomShapeKind.customValue))
+        #expect(!FormUIRegistry.shared.hasCustomView(for: UUID.self))
+
+        var shape = CustomShapeKind.custom(UUID())
+        let idBinding = Binding(
+            get: { shape.customValue ?? UUID() },
+            set: { shape.customValue = $0 }
+        )
+        let entry = FormUIRegistry.shared.customView(for: idBinding, keyPath: \CustomShapeKind.customValue)
+        #expect(entry != nil)
+        #expect(entry?.wrappedInContainer == false)
+
+        _ = CustomShapeKind.makeFormUI(Binding(get: { shape }, set: { shape = $0 }), level: 0, configs: .label("Kind"))
+
+        FormUIUnregisterCustomView(for: \CustomShapeKind.customValue)
+        #expect(!FormUIRegistry.shared.hasCustomView(for: UUID.self, keyPath: \CustomShapeKind.customValue))
     }
 }

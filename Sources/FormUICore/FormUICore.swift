@@ -765,7 +765,7 @@ extension Array : FormUIProviding where Element: FormUIProviding {
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
         FormUICustomViewContainer(value, level: level, configs: configs) {
             ArrayContainer(value, configs: configs, level: level) { elementBinding in
-                Element.makeFormUI(elementBinding, level: level + 1, configList: configs.elementConfigs)
+                AnyView(Element.makeFormUI(elementBinding, level: level + 1, configList: configs.elementConfigs))
             }
         }
     }
@@ -775,9 +775,9 @@ extension Optional : FormUIProviding where Wrapped: FormUIProviding & DefaultVal
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
         FormUICustomViewContainer(value, level: level, configs: configs) {
-            let itemConfigs = configs.elementConfigs
+            let itemConfigs = configs.keyPath.map { configs.elementConfigs + [.keyPath($0)] } ?? configs.elementConfigs
             OptionalContainer(value, configs: configs, level: level) { unwrappedBinding in
-                Wrapped.makeFormUI(unwrappedBinding, level: level + 1, configList: itemConfigs)
+                AnyView(Wrapped.makeFormUI(unwrappedBinding, level: level + 1, configList: itemConfigs))
             }
         }
     }

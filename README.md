@@ -209,13 +209,18 @@ FormUIRegisterCustomView(ToneCurveEditor.self)
 // 2. Register a custom view for a specific struct property via KeyPath (unwrapped by default):
 FormUIRegisterCustomView(GradientStopsEditor.self, for: \CustomLinearGradient.stops)
 
-// 3. Register a custom header action view by Value type or property KeyPath:
+// 3. Register a custom view for an enum case associated value via its synthesized accessor KeyPath:
+FormUIRegisterCustomView(CustomShapeIDPicker.self, for: \Asset.Shape.Kind.customValue)
+
+// 4. Register a custom header action view by Value type or KeyPath:
 FormUIRegisterActionView(ModifierActionView.self)
 FormUIRegisterActionView(AddModifierMenu.self, for: \Layer.modifiers)
 FormUIRegisterActionView(LayerContentSwitcher.self, for: \Layer.content)
 ```
 
 When a custom view is registered, `@FormUI` automatically uses it (`KeyPath` registrations take precedence over type-level registrations). When no custom view is registered, `@FormUI` seamlessly falls back to the auto-synthesized form UI. For tests, you can clear registrations with `FormUIUnregisterCustomView(for:)`, `FormUIUnregisterActionView(for:)`, or `FormUIUnregisterAllCustomViews()`.
+
+> **Recursive Models**: `Array.makeFormUI`, `Optional.makeFormUI`, and `indirect` enum cases automatically erase their child views with `AnyView(...)`, so recursive data structures (`Regional.modifiers: [Modifier]`, `TreeNode.children: [TreeNode]`, `indirect enum`) never trigger Swift opaque return type metadata cycles.
 
 ---
 

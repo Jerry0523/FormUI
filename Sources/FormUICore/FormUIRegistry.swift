@@ -65,6 +65,25 @@ public final class FormUIRegistry: @unchecked Sendable {
         lock.unlock()
     }
     
+    public func registerCustomView<Root, V: CustomFormUIView>(
+        _ viewType: V.Type,
+        for keyPath: KeyPath<Root, V.Value?>,
+        wrappedInContainer: Bool = false
+    ) {
+        let registration = CustomViewRegistration(
+            factory: { anyBinding in
+                guard let binding = anyBinding as? Binding<V.Value> else {
+                    return nil
+                }
+                return AnyView(V(binding))
+            },
+            wrappedInContainer: wrappedInContainer
+        )
+        lock.lock()
+        customViewsByKeyPath[keyPath] = registration
+        lock.unlock()
+    }
+    
     public func registerActionView<V: CustomFormUIView>(_ viewType: V.Type) {
         let factory: @MainActor @Sendable (Any) -> AnyView? = { anyBinding in
             guard let binding = anyBinding as? Binding<V.Value> else {
@@ -80,6 +99,21 @@ public final class FormUIRegistry: @unchecked Sendable {
     public func registerActionView<Root, V: CustomFormUIView>(
         _ viewType: V.Type,
         for keyPath: KeyPath<Root, V.Value>
+    ) {
+        let factory: @MainActor @Sendable (Any) -> AnyView? = { anyBinding in
+            guard let binding = anyBinding as? Binding<V.Value> else {
+                return nil
+            }
+            return AnyView(V(binding))
+        }
+        lock.lock()
+        actionViewsByKeyPath[keyPath] = factory
+        lock.unlock()
+    }
+    
+    public func registerActionView<Root, V: CustomFormUIView>(
+        _ viewType: V.Type,
+        for keyPath: KeyPath<Root, V.Value?>
     ) {
         let factory: @MainActor @Sendable (Any) -> AnyView? = { anyBinding in
             guard let binding = anyBinding as? Binding<V.Value> else {
@@ -191,6 +225,14 @@ public func FormUIRegisterCustomView<Root, V: CustomFormUIView>(
     FormUIRegistry.shared.registerCustomView(viewType, for: keyPath, wrappedInContainer: wrappedInContainer)
 }
 
+public func FormUIRegisterCustomView<Root, V: CustomFormUIView>(
+    _ viewType: V.Type,
+    for keyPath: KeyPath<Root, V.Value?>,
+    wrappedInContainer: Bool = false
+) {
+    FormUIRegistry.shared.registerCustomView(viewType, for: keyPath, wrappedInContainer: wrappedInContainer)
+}
+
 public func FormUIRegisterActionView<V: CustomFormUIView>(
     _ viewType: V.Type
 ) {
@@ -200,6 +242,13 @@ public func FormUIRegisterActionView<V: CustomFormUIView>(
 public func FormUIRegisterActionView<Root, V: CustomFormUIView>(
     _ viewType: V.Type,
     for keyPath: KeyPath<Root, V.Value>
+) {
+    FormUIRegistry.shared.registerActionView(viewType, for: keyPath)
+}
+
+public func FormUIRegisterActionView<Root, V: CustomFormUIView>(
+    _ viewType: V.Type,
+    for keyPath: KeyPath<Root, V.Value?>
 ) {
     FormUIRegistry.shared.registerActionView(viewType, for: keyPath)
 }
