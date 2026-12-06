@@ -1,4 +1,3 @@
-import SwiftUI
 import simd
 import FormUI
 
@@ -251,7 +250,7 @@ struct ToneCurveEditor: CustomFormUIView {
     }
 }
 
-@FormUI(ToneCurveEditor.self)
+@FormUI
 struct ToneCurve: Equatable {
     var shadows: Float = 0.1
     var midtones: Float = 0.5
@@ -266,7 +265,6 @@ struct CustomGradientDemoModel {
     @FormUIConfig(.presentation(.unitPoint))
     var endPoint: CGPoint = .init(x: 1, y: 0.5)
 
-    @FormUIConfig(.customView(GradientStopsEditor.self))
     var stops: [DemoGradientStop] = [
         DemoGradientStop(color: .orange, location: 0.0),
         DemoGradientStop(color: .pink, location: 0.5),
@@ -274,6 +272,11 @@ struct CustomGradientDemoModel {
     ]
 
     var toneCurve = ToneCurve()
+}
+
+func registerDemoFormUIViews() {
+    FormUIRegisterCustomView(ToneCurveEditor.self)
+    FormUIRegisterCustomView(GradientStopsEditor.self, for: \CustomGradientDemoModel.stops)
 }
 
 // MARK: - TabView Root
@@ -284,6 +287,10 @@ struct ContentView: View {
     @State private var enums = EnumDemoModel()
     @State private var arrays = ArraysDemoModel()
     @State private var gradient = CustomGradientDemoModel()
+
+    init() {
+        registerDemoFormUIViews()
+    }
 
     private func encodeJSON<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()

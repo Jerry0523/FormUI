@@ -224,7 +224,7 @@ public struct ArrayContainer<T: FormUIProviding, C: View> : View {
                     )
             }
         } actionView: {
-            if configs.customActionView != nil {
+            if FormUIRegistry.shared.hasActionView(for: [T].self, keyPath: configs.keyPath) {
                 CustomActionHost($value, configs: configs)
             } else {
                 AddControl()

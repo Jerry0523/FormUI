@@ -78,21 +78,6 @@ public struct FormUIMacro: ExtensionMacro {
         ) throws -> ExtensionDeclSyntax {
             let typeConfigs = extractTypeLevelConfigs(from: enumDecl)
             let mergedConfigsExpr = typeConfigs.isEmpty ? "configs" : "[\(typeConfigs)] + configs"
-            if let customView = node.customViewTypeArgument() {
-                return try ExtensionDeclSyntax("extension \(type.trimmed): FormUIProviding") {
-                    DeclSyntax(
-                        """
-                        @MainActor
-                        @ContentBuilder
-                        \(raw: accessLevel)static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-                            GroupContainer(value, configs: \(raw: mergedConfigsExpr), level: level) {
-                                \(raw: customView)(value)
-                            }
-                        }
-                        """
-                    )
-                }
-            }
             let branches = try cases
                 .flatMap {
                     try $0.extractBranches(attributeNames: ["FormUIIgnored", "FormUIConfig"])
@@ -102,7 +87,7 @@ public struct FormUIMacro: ExtensionMacro {
             let actionExp: String
             let emptyCount = branches.count { $0.parameter.isEmpty }
             if emptyCount == branches.count {
-                propertyExp = "        EmptyView()"
+                propertyExp = "            EmptyView()"
                 actionExp = "            EmptyView()"
             } else {
                 let expr = try branches
@@ -139,8 +124,10 @@ public struct FormUIMacro: ExtensionMacro {
                     @ContentBuilder
                     \(raw: accessLevel)static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
                         let configs = \(raw: mergedConfigsExpr)
-                        EnumContainer(value, configs: configs, level: level) {
+                        FormUICustomViewContainer(value, level: level, configs: configs) {
+                            EnumContainer(value, configs: configs, level: level) {
                     \(raw: propertyExp)
+                            }
                         }
                     }
                     """
@@ -151,9 +138,7 @@ public struct FormUIMacro: ExtensionMacro {
                     @ContentBuilder
                     \(raw: accessLevel)static func makeActionView(_ value: Binding<Self>, configList configs: [FormUIConfig]) -> some View {
                         let configs = \(raw: mergedConfigsExpr)
-                        if configs.customActionView != nil {
-                            CustomActionHost(value, configs: configs)
-                        }
+                        CustomActionHost(value, configs: configs)
                     \(raw: actionExp)
                     }
                     """
@@ -244,130 +229,113 @@ public struct FormUIMacro: ExtensionMacro {
         let typeConfigs = extractTypeLevelConfigs(from: structDecl)
         let mergedConfigsExpr = typeConfigs.isEmpty ? "configs" : "[\(typeConfigs)] + configs"
         
-        let bodyExpr: String
-        let actionExpr: String
-        if let typeLevelCustomView = node.customViewTypeArgument() {
-            bodyExpr = """
-                GroupContainer(value, configs: \(mergedConfigsExpr), level: level) {
-                    \(typeLevelCustomView)(value)
+        let formUIProps = try properties.flatMap { property -> [(identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool)] in
+            guard property.bindingSpecifier.tokenKind == .keyword(.var) else {
+                return []
+            }
+            return try property.bindings.compactMap { binding -> (identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool)? in
+                let isIgnored = property.attributes.contains(where: {
+                    $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIIgnored"
+                })
+                guard !isIgnored else {
+                    return nil
                 }
-            """
+                guard let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.trimmed else {
+                    throw FormUIMacroError.typeMissing
+                }
+                guard let type = (binding.typeAnnotation?.type ?? binding.initializer?.value.inferType())?.trimmed else {
+                    throw FormUIMacroError.propertyTypeMissing(identifier.text)
+                }
+                
+                let configAttr = property.attributes.first(where: {
+                    $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIConfig"
+                })
+                let configArgs = configAttr?
+                    .as(AttributeSyntax.self)?
+                    .arguments?
+                    .as(LabeledExprListSyntax.self)
+                let isLifted = configArgs?.contains { $0.expression.isLiftToHeader } ?? false
+                let configExpressions = configArgs?
+                    .map { $0.expression }
+                    .filter { !$0.isLiftToHeader }
+                    .map { "\($0)" }
+                    .joined(separator: ", ") ?? ""
+                return (identifier: identifier, type: type, rawConfigs: configExpressions, isLifted: isLifted)
+            }
+        }
+        
+        let actionExpr: String
+        let liftedProps = formUIProps.filter { $0.isLifted }
+        if !liftedProps.isEmpty {
+            let liftedLines = liftedProps.map { prop in
+                let keyPathItem = ".keyPath(\\Self.\(prop.identifier))"
+                let configsList = prop.rawConfigs.isEmpty ? "[\(keyPathItem)]" : "[\(prop.rawConfigs), \(keyPathItem)]"
+                return "    \(prop.type).makeLiftedHeaderView(value.\(prop.identifier), configList: \(configsList))"
+            }.joined(separator: "\n")
             actionExpr = """
                 let configs = \(mergedConfigsExpr)
-                if configs.customActionView != nil {
-                    CustomActionHost(value, configs: configs)
+                CustomActionHost(value, configs: configs)
+            \(liftedLines)
+            """
+        } else if formUIProps.count == 1, let onlyProp = formUIProps.first {
+            let keyPathItem = ".keyPath(\\Self.\(onlyProp.identifier))"
+            let childConfigs = onlyProp.rawConfigs.isEmpty ? "[\(keyPathItem)]" : "[\(onlyProp.rawConfigs), \(keyPathItem)]"
+            actionExpr = """
+                let configs = \(mergedConfigsExpr)
+                CustomActionHost(value, configs: configs)
+                \(onlyProp.type).makeActionView(value.\(onlyProp.identifier), configList: \(childConfigs))
+            """
+        } else {
+            actionExpr = """
+                let configs = \(mergedConfigsExpr)
+                CustomActionHost(value, configs: configs)
+            """
+        }
+        
+        let bodyExpr: String
+        if formUIProps.count == 1, let onlyProp = formUIProps.first, !onlyProp.isLifted {
+            let combinedPropConfigs = [typeConfigs, onlyProp.rawConfigs]
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            let forwardedConfigs = combinedPropConfigs.isEmpty
+                ? "mergedConfigs"
+                : "[\(combinedPropConfigs)] + mergedConfigs"
+            bodyExpr = """
+                let mergedConfigs = \(mergedConfigsExpr)
+                FormUICustomViewContainer(value, level: level, configs: mergedConfigs) {
+                    \(onlyProp.type).makeFormUI(value.\(onlyProp.identifier), level: level, configList: (\(forwardedConfigs)).replacingKeyPath(\\Self.\(onlyProp.identifier)))
                 }
             """
         } else {
-            let formUIProps = try properties.flatMap { property -> [(identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, customView: String?, isLifted: Bool)] in
-                guard property.bindingSpecifier.tokenKind == .keyword(.var) else {
-                    return []
-                }
-                return try property.bindings.compactMap { binding -> (identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, customView: String?, isLifted: Bool)? in
-                    let isIgnored = property.attributes.contains(where: {
-                        $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIIgnored"
-                    })
-                    guard !isIgnored else {
-                        return nil
-                    }
-                    guard let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.trimmed else {
-                        throw FormUIMacroError.typeMissing
-                    }
-                    guard let type = (binding.typeAnnotation?.type ?? binding.initializer?.value.inferType())?.trimmed else {
-                        throw FormUIMacroError.propertyTypeMissing(identifier.text)
-                    }
-                    
-                    let configAttr = property.attributes.first(where: {
-                        $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIConfig"
-                    })
-                    let configArgs = configAttr?
-                        .as(AttributeSyntax.self)?
-                        .arguments?
-                        .as(LabeledExprListSyntax.self)
-                    let customView = configArgs?.compactMap { $0.expression.customViewType() }.last
-                    let isLifted = configArgs?.contains { $0.expression.isLiftToHeader } ?? false
-                    let configExpressions = configArgs?
-                        .map { $0.expression }
-                        .filter { $0.customViewType() == nil && !$0.isLiftToHeader }
-                        .map { "\($0)" }
-                        .joined(separator: ", ") ?? ""
-                    return (identifier: identifier, type: type, rawConfigs: configExpressions, customView: customView, isLifted: isLifted)
-                }
-            }
-            
-            let liftedProps = formUIProps.filter { $0.isLifted }
-            if !liftedProps.isEmpty {
-                let liftedLines = liftedProps.map { prop in
-                    let configsList = prop.rawConfigs.isEmpty ? "[]" : "[\(prop.rawConfigs)]"
-                    return "    \(prop.type).makeLiftedHeaderView(value.\(prop.identifier), configList: \(configsList))"
-                }.joined(separator: "\n")
-                actionExpr = """
-                    let configs = \(mergedConfigsExpr)
-                    if configs.customActionView != nil {
-                        CustomActionHost(value, configs: configs)
-                    }
-                \(liftedLines)
-                """
-            } else if formUIProps.count == 1, let onlyProp = formUIProps.first, onlyProp.customView == nil {
-                let childConfigs = onlyProp.rawConfigs.isEmpty ? "[]" : "[\(onlyProp.rawConfigs)]"
-                actionExpr = """
-                    let configs = \(mergedConfigsExpr)
-                    if configs.customActionView != nil {
-                        CustomActionHost(value, configs: configs)
-                    }
-                    \(onlyProp.type).makeActionView(value.\(onlyProp.identifier), configList: \(childConfigs))
-                """
-            } else {
-                actionExpr = """
-                    let configs = \(mergedConfigsExpr)
-                    if configs.customActionView != nil {
-                        CustomActionHost(value, configs: configs)
-                    }
-                """
-            }
-            
-            if formUIProps.count == 1, let onlyProp = formUIProps.first, !onlyProp.isLifted {
-                if let customView = onlyProp.customView {
-                    bodyExpr = "    \(customView)(value.\(onlyProp.identifier))"
+            let decls = formUIProps.map { prop -> String in
+                let keyPathItem = ".keyPath(\\Self.\(prop.identifier))"
+                let itemExpr: String
+                if prop.isLifted {
+                    let configsList = prop.rawConfigs.isEmpty ? "[\(keyPathItem)]" : "[\(prop.rawConfigs), \(keyPathItem)]"
+                    itemExpr = "\(prop.type).makeLiftedBodyView(value.\(prop.identifier), level: level + 1, configList: \(configsList))"
                 } else {
-                    let combinedPropConfigs = [typeConfigs, onlyProp.rawConfigs]
-                        .filter { !$0.isEmpty }
-                        .joined(separator: ", ")
-                    let forwardedConfigs = combinedPropConfigs.isEmpty
-                        ? "configs"
-                        : "[\(combinedPropConfigs)] + configs"
-                    bodyExpr = "    \(onlyProp.type).makeFormUI(value.\(onlyProp.identifier), level: level, configList: \(forwardedConfigs))"
+                    var configExpressions = prop.rawConfigs
+                    configExpressions.appendLabelIfNeeded(prop.identifier.text)
+                    let configExpression = ", level: level + 1, configs: \(configExpressions), \(keyPathItem)"
+                    itemExpr = "\(prop.type).makeFormUI(value.\(prop.identifier)\(configExpression))"
                 }
-            } else {
-                let decls = formUIProps.map { prop -> String in
-                    let itemExpr: String
-                    if let customView = prop.customView {
-                        itemExpr = "\(customView)(value.\(prop.identifier))"
-                    } else if prop.isLifted {
-                        let configsList = prop.rawConfigs.isEmpty ? "[]" : "[\(prop.rawConfigs)]"
-                        itemExpr = "\(prop.type).makeLiftedBodyView(value.\(prop.identifier), level: level + 1, configList: \(configsList))"
-                    } else {
-                        var configExpressions = prop.rawConfigs
-                        configExpressions.appendLabelIfNeeded(prop.identifier.text)
-                        let configExpression = ", level: level + 1, configs: \(configExpressions)"
-                        itemExpr = "\(prop.type).makeFormUI(value.\(prop.identifier)\(configExpression))"
-                    }
-                    return """
+                return """
                             if !mergedConfigs.ignoredNames.contains("\(prop.identifier.text.unbackticked)") {
                                 \(itemExpr)
                             }
-                    """
-                }
-                let groupDecl = decls.isEmpty
-                    ? "        EmptyView()"
-                    : decls.joined(separator: "\n")
-                bodyExpr = """
-                    let mergedConfigs = \(mergedConfigsExpr)
-                    GroupContainer(value, configs: mergedConfigs, level: level) {
-                \(groupDecl)
-                    }
                 """
             }
+            let groupDecl = decls.isEmpty
+                ? "            EmptyView()"
+                : decls.joined(separator: "\n")
+            bodyExpr = """
+                let mergedConfigs = \(mergedConfigsExpr)
+                FormUICustomViewContainer(value, level: level, configs: mergedConfigs) {
+                    GroupContainer(value, configs: mergedConfigs, level: level) {
+            \(groupDecl)
+                    }
+                }
+            """
         }
     
         let extensionDecl = try ExtensionDeclSyntax("extension \(type.trimmed): FormUIProviding") {

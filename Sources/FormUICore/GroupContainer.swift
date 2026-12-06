@@ -17,17 +17,8 @@ public struct CustomActionHost<T>: View {
         self.configs = configs
     }
     
-    @MainActor
-    private func instantiate<V: CustomFormUIView>(_ viewType: V.Type) -> AnyView? {
-        guard let typedBinding = value as? Binding<V.Value> else {
-            return nil
-        }
-        return AnyView(viewType.init(typedBinding))
-    }
-    
     public var body: some View {
-        if let actionType = configs.customActionView,
-           let view = instantiate(actionType) {
+        if let view = FormUIRegistry.shared.actionView(for: value, keyPath: configs.keyPath) {
             view
         }
     }

@@ -117,7 +117,7 @@ struct WholeTypeCustomEditor: CustomFormUIView {
     }
 }
 
-@FormUI(WholeTypeCustomEditor.self)
+@FormUI
 nonisolated struct WholeCustomStruct: DocumentCodable {
     var title: String = "Whole Custom"
     var count: Int = 3
@@ -140,7 +140,6 @@ nonisolated struct CustomLinearGradient: DocumentCodable {
     var startPoint: CGPoint
     var endPoint: CGPoint
 
-    @FormUIConfig(.customView(GradientStopsEditor.self))
     var stops: [GradientStop]
 
     init(
@@ -226,7 +225,6 @@ struct TestStruct9 {
 
     var fixedArray: [FixedLayerItem] = [FixedLayerItem()]
 
-    @FormUIConfig(.customActionView(ClearArrayActionView.self))
     var actionTags: [String] = ["one", "two"]
 
     @FormUIConfig(.elementConfig(.presentation(.slider(0...1))))
@@ -425,5 +423,53 @@ struct FormUITests {
         #expect(sDecoded.stringValue == "codable")
         #expect(sDecoded.floatValue == 1.5)
         #expect(sDecoded.ignoreValue == 3.0)
+    }
+
+    @Test("Global FormUIRegisterCustomView and FormUIRegisterActionView registration")
+    @MainActor
+    func globalRegistryCustomViewsAndActionViews() {
+        defer { FormUIUnregisterAllCustomViews() }
+        FormUIUnregisterAllCustomViews()
+
+        #expect(!FormUIRegistry.shared.hasCustomView(for: WholeCustomStruct.self))
+        #expect(!FormUIRegistry.shared.hasCustomView(for: [GradientStop].self, keyPath: \CustomLinearGradient.stops))
+        #expect(!FormUIRegistry.shared.hasActionView(for: [String].self, keyPath: \TestStruct9.actionTags))
+
+        FormUIRegisterCustomView(WholeTypeCustomEditor.self)
+        FormUIRegisterCustomView(GradientStopsEditor.self, for: \CustomLinearGradient.stops)
+        FormUIRegisterActionView(ClearArrayActionView.self, for: \TestStruct9.actionTags)
+
+        #expect(FormUIRegistry.shared.hasCustomView(for: WholeCustomStruct.self))
+        #expect(FormUIRegistry.shared.hasCustomView(for: [GradientStop].self, keyPath: \CustomLinearGradient.stops))
+        #expect(!FormUIRegistry.shared.hasCustomView(for: [GradientStop].self))
+        #expect(FormUIRegistry.shared.hasActionView(for: [String].self, keyPath: \TestStruct9.actionTags))
+        #expect(!FormUIRegistry.shared.hasActionView(for: [String].self))
+
+        var whole = WholeCustomStruct()
+        let wholeBinding = Binding(get: { whole }, set: { whole = $0 })
+        let wholeEntry = FormUIRegistry.shared.customView(for: wholeBinding)
+        #expect(wholeEntry != nil)
+        #expect(wholeEntry?.wrappedInContainer == true)
+        _ = WholeCustomStruct.makeFormUI(wholeBinding, level: 0, configs: .label("Whole"))
+
+        var grad = CustomLinearGradient()
+        let stopsBinding = Binding(get: { grad.stops }, set: { grad.stops = $0 })
+        let stopsEntry = FormUIRegistry.shared.customView(for: stopsBinding, keyPath: \CustomLinearGradient.stops)
+        #expect(stopsEntry != nil)
+        #expect(stopsEntry?.wrappedInContainer == false)
+        _ = CustomLinearGradient.makeFormUI(Binding(get: { grad }, set: { grad = $0 }), level: 0, configs: .label("Gradient"))
+
+        var s = TestStruct9()
+        let tagsBinding = Binding(get: { s.actionTags }, set: { s.actionTags = $0 })
+        #expect(FormUIRegistry.shared.actionView(for: tagsBinding, keyPath: \TestStruct9.actionTags) != nil)
+        #expect(FormUIRegistry.shared.actionView(for: tagsBinding) == nil)
+        _ = TestStruct9.makeFormUI(Binding(get: { s }, set: { s = $0 }), level: 0)
+
+        FormUIUnregisterCustomView(for: WholeCustomStruct.self)
+        FormUIUnregisterCustomView(for: \CustomLinearGradient.stops)
+        FormUIUnregisterActionView(for: \TestStruct9.actionTags)
+        #expect(!FormUIRegistry.shared.hasCustomView(for: WholeCustomStruct.self))
+        #expect(!FormUIRegistry.shared.hasCustomView(for: [GradientStop].self, keyPath: \CustomLinearGradient.stops))
+        #expect(!FormUIRegistry.shared.hasActionView(for: [String].self, keyPath: \TestStruct9.actionTags))
     }
 }

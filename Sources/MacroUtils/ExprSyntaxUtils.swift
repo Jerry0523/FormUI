@@ -44,43 +44,11 @@ extension ExprSyntax {
         return nil
     }
     
-    public func customViewType() -> String? {
-        guard let functionCall = self.as(FunctionCallExprSyntax.self),
-              let memberAccess = functionCall.calledExpression.as(MemberAccessExprSyntax.self),
-              memberAccess.declName.baseName.text == "customView",
-              let firstArg = functionCall.arguments.first?.expression.trimmed else {
-            return nil
-        }
-        if let selfAccess = firstArg.as(MemberAccessExprSyntax.self),
-           selfAccess.declName.baseName.text == "self",
-           let base = selfAccess.base?.trimmed {
-            return "\(base)"
-        }
-        return "\(firstArg)"
-    }
-    
     public var isLiftToHeader: Bool {
         if let memberAccess = self.as(MemberAccessExprSyntax.self) {
             return memberAccess.declName.baseName.text == "liftToHeader"
         }
         return false
-    }
-    
-}
-
-extension AttributeSyntax {
-    
-    public func customViewTypeArgument() -> String? {
-        guard let firstArg = arguments?.as(LabeledExprListSyntax.self)?.first?.expression.trimmed,
-              !firstArg.is(NilLiteralExprSyntax.self) else {
-            return nil
-        }
-        if let selfAccess = firstArg.as(MemberAccessExprSyntax.self),
-           selfAccess.declName.baseName.text == "self",
-           let base = selfAccess.base?.trimmed {
-            return "\(base)"
-        }
-        return "\(firstArg)"
     }
     
 }

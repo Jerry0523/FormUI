@@ -71,16 +71,12 @@ public struct AttributeArgument {
     public func flattenedString() -> String {
         exprs
             .filter {
-                !$0.is(IntegerLiteralExprSyntax.self) && $0.customViewType() == nil && !$0.isLiftToHeader
+                !$0.is(IntegerLiteralExprSyntax.self) && !$0.isLiftToHeader
             }
             .map {
                 "\($0)"
             }
             .joined(separator: ", ")
-    }
-    
-    public func customViewType() -> String? {
-        exprs.compactMap { $0.customViewType() }.last
     }
     
     public var isLiftToHeader: Bool {
@@ -148,13 +144,6 @@ public struct CaseBranch {
             let configArg = extraArguments.attribute(named: "FormUIConfig").last
             let nonNilCall = defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
             let accessorName = "\(caseName.text.unbackticked)Value"
-            if let customView = configArg?.customViewType() {
-                return """
-                        NestedContentContainer(isIndented: !configs.isEnumPickerDisabled) {
-                            \(customView)(value.\(accessorName).\(nonNilCall))
-                        }
-                """
-            }
             let configs = configArg?.flattenedString() ?? ""
             if configArg?.isLiftToHeader == true {
                 let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
@@ -204,9 +193,7 @@ public struct CaseBranch {
                     let propertyName = "\(caseName.text.unbackticked)Value\(element.name.text.unbackticked.camelCaseToWords(seprator: ""))"
                     let nonNilCall = element.defaultValue.map { "nonNil(defaultValue: \($0))" } ?? "nonNil()"
                     let itemExpr: String
-                    if let customView = arg?.customViewType() {
-                        itemExpr = "\(customView)(value.\(propertyName).\(nonNilCall))"
-                    } else if arg?.isLiftToHeader == true {
+                    if arg?.isLiftToHeader == true {
                         let configs = arg?.flattenedString() ?? ""
                         let configsList = configs.isEmpty ? "[]" : "[\(configs)]"
                         itemExpr = "\(element.type).makeLiftedBodyView(value.\(propertyName).\(nonNilCall), level: level + 1, configList: \(configsList))"

@@ -221,14 +221,13 @@ public enum FormUIConfig {
     case label4(_ value: (String, String, String, String))
     case presentation(_ value: Presentation)
     case disclosureGroup(_ isExpanded: Bool = true)
-    case customView(_ viewType: any CustomFormUIView.Type)
-    case customActionView(_ viewType: any CustomFormUIView.Type)
     case disableEnumPicker
     case liftToHeader
     case stringOptions(_ options: [String])
     case stringFontFamilyOptions(_ options: [String])
     case ignored(_ names: [String])
     case elementConfigs(_ configs: [FormUIConfig])
+    case keyPath(_ keyPath: AnyKeyPath)
     
     public static func ignore(_ names: String...) -> FormUIConfig {
         .ignored(names)
@@ -329,16 +328,16 @@ public enum FormUIConfig {
     }
     
     @inlinable
-    public var customActionViewValue: (any CustomFormUIView.Type)? {
+    public var keyPathValue: AnyKeyPath? {
         get {
-            if case .customActionView(let value) = self {
+            if case .keyPath(let value) = self {
                 return value
             }
             return nil
         }
         set {
             if let newValue {
-                self = .customActionView(newValue)
+                self = .keyPath(newValue)
             }
         }
     }
@@ -418,8 +417,16 @@ public extension Array where Element == FormUIConfig {
         last(\.disclosureGroupValue)
     }
     
-    var customActionView: (any CustomFormUIView.Type)? {
-        last(\.customActionViewValue)
+    var keyPath: AnyKeyPath? {
+        last(\.keyPathValue)
+    }
+    
+    func replacingKeyPath(_ keyPath: AnyKeyPath?) -> [FormUIConfig] {
+        var filtered = filter { $0.keyPathValue == nil }
+        if let keyPath {
+            filtered.append(.keyPath(keyPath))
+        }
+        return filtered
     }
     
     var stringOptions: [String]? {
@@ -475,14 +482,16 @@ extension Int : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            if case .stepper(let step, let range) = configs.presentation {
-                LabeledContent(configs.label) {
-                    CustomStepper(value, step: step, in: range)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                if case .stepper(let step, let range) = configs.presentation {
+                    LabeledContent(configs.label) {
+                        CustomStepper(value, step: step, in: range)
+                    }
+                } else {
+                    TextField(configs.label, value: value, format: .number)
+                        .multilineTextAlignment(.trailing)
                 }
-            } else {
-                TextField(configs.label, value: value, format: .number)
-                    .multilineTextAlignment(.trailing)
             }
         }
     }
@@ -493,16 +502,18 @@ extension UUID : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        let binding: Binding<String> = value.map {
-            $0.uuidString
-        } reverse: {
-            if let uuid = UUID(uuidString: $1) {
-                $0 = uuid
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            let binding: Binding<String> = value.map {
+                $0.uuidString
+            } reverse: {
+                if let uuid = UUID(uuidString: $1) {
+                    $0 = uuid
+                }
             }
-        }
-        makeGroup(isOn: level == 0) {
-            TextField(configs.label, text: binding)
-                .multilineTextAlignment(.trailing)
+            makeGroup(isOn: level == 0) {
+                TextField(configs.label, text: binding)
+                    .multilineTextAlignment(.trailing)
+            }
         }
     }
     
@@ -512,13 +523,15 @@ extension Float : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            if case .slider(let range) = configs.presentation {
-                Slider(value: value, in: range) {
-                    Text(configs.label)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                if case .slider(let range) = configs.presentation {
+                    Slider(value: value, in: range) {
+                        Text(configs.label)
+                    }
+                } else {
+                    XEditor(value, label: configs.label, alignment: .trailing)
                 }
-            } else {
-                XEditor(value, label: configs.label, alignment: .trailing)
             }
         }
     }
@@ -528,8 +541,10 @@ extension Float : FormUIProviding {
 extension Color : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            ColorPicker(configs.label, selection: value)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                ColorPicker(configs.label, selection: value)
+            }
         }
     }
 }
@@ -538,14 +553,16 @@ extension Double : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            if case .slider(let range) = configs.presentation {
-                LabeledContent(configs.label) {
-                    Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound))
-                        .labelsHidden()
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                if case .slider(let range) = configs.presentation {
+                    LabeledContent(configs.label) {
+                        Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound))
+                            .labelsHidden()
+                    }
+                } else {
+                    XEditor(value, label: configs.label, alignment: .trailing)
                 }
-            } else {
-                XEditor(value, label: configs.label, alignment: .trailing)
             }
         }
     }
@@ -555,8 +572,10 @@ extension Double : FormUIProviding {
 extension Bool : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            Toggle(configs.label, isOn: value)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                Toggle(configs.label, isOn: value)
+            }
         }
     }
     
@@ -566,37 +585,39 @@ extension String : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        if let options = configs.stringFontFamilyOptions {
-            makeGroup(isOn: level == 0) {
-                Picker(configs.label, selection: value) {
-                    ForEach(options, id: \.self) { option in
-                        Text(option)
-                            .font(.custom(option, size: 14))
-                            .tag(option)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            if let options = configs.stringFontFamilyOptions {
+                makeGroup(isOn: level == 0) {
+                    Picker(configs.label, selection: value) {
+                        ForEach(options, id: \.self) { option in
+                            Text(option)
+                                .font(.custom(option, size: 14))
+                                .tag(option)
+                        }
                     }
                 }
-            }
-        } else if let options = configs.stringOptions {
-            makeGroup(isOn: level == 0) {
-                Picker(configs.label, selection: value) {
-                    ForEach(options, id: \.self) { option in
-                        Text(option)
-                            .tag(option)
+            } else if let options = configs.stringOptions {
+                makeGroup(isOn: level == 0) {
+                    Picker(configs.label, selection: value) {
+                        ForEach(options, id: \.self) { option in
+                            Text(option)
+                                .tag(option)
+                        }
                     }
                 }
-            }
-        } else if case .textEditor = configs.presentation {
-            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-                TextEditor(text: value)
-                    .textEditorStyle(.plain)
-                    .padding(6)
-                    .frame(minHeight: 80)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-        } else {
-            makeGroup(isOn: level == 0) {
-                TextField(configs.label, text: value)
-                    .multilineTextAlignment(.trailing)
+            } else if case .textEditor = configs.presentation {
+                GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                    TextEditor(text: value)
+                        .textEditorStyle(.plain)
+                        .padding(6)
+                        .frame(minHeight: 80)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+            } else {
+                makeGroup(isOn: level == 0) {
+                    TextField(configs.label, text: value)
+                        .multilineTextAlignment(.trailing)
+                }
             }
         }
     }
@@ -605,11 +626,13 @@ extension String : FormUIProviding {
 extension SIMD2 : FormUIProviding where Scalar : BinaryFloatingPoint {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            if case .unitPoint = configs.presentation {
-                PointEditor(value)
-            } else {
-                XYEditor(value.x, value.y, label: configs.last(\.label2Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                if case .unitPoint = configs.presentation {
+                    PointEditor(value)
+                } else {
+                    XYEditor(value.x, value.y, label: configs.last(\.label2Value))
+                }
             }
         }
     }
@@ -618,8 +641,10 @@ extension SIMD2 : FormUIProviding where Scalar : BinaryFloatingPoint {
 extension SIMD3 : FormUIProviding where Scalar : BinaryFloatingPoint {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            XYZEditor(value.x, value.y, value.z, label: configs.last(\.label3Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                XYZEditor(value.x, value.y, value.z, label: configs.last(\.label3Value))
+            }
         }
     }
 }
@@ -627,8 +652,10 @@ extension SIMD3 : FormUIProviding where Scalar : BinaryFloatingPoint {
 extension SIMD4 : FormUIProviding where Scalar : BinaryFloatingPoint {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            XYZWEditor(value.x, value.y, value.z, value.w, label: configs.last(\.label4Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                XYZWEditor(value.x, value.y, value.z, value.w, label: configs.last(\.label4Value))
+            }
         }
     }
 }
@@ -636,8 +663,10 @@ extension SIMD4 : FormUIProviding where Scalar : BinaryFloatingPoint {
 extension EdgeInsets : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            XYZWEditor(value, label: configs.last(\.label4Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                XYZWEditor(value, label: configs.last(\.label4Value))
+            }
         }
     }
 }
@@ -645,9 +674,11 @@ extension EdgeInsets : FormUIProviding {
 extension URL : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0) {
-            LabeledContent(configs.label) {
-                Text(value.wrappedValue.lastPathComponent)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0) {
+                LabeledContent(configs.label) {
+                    Text(value.wrappedValue.lastPathComponent)
+                }
             }
         }
     }
@@ -657,18 +688,20 @@ extension CGFloat : FormUIProviding {
     
     @ContentBuilder
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        let doubleBinding = Binding<Double>(
-            get: { Double(value.wrappedValue) },
-            set: { value.wrappedValue = CGFloat($0) }
-        )
-        makeGroup(isOn: level == 0) {
-            if case .slider(let range) = configs.presentation {
-                Slider(value: doubleBinding, in: Double(range.lowerBound)...Double(range.upperBound)) {
-                    Text(configs.label)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            let doubleBinding = Binding<Double>(
+                get: { Double(value.wrappedValue) },
+                set: { value.wrappedValue = CGFloat($0) }
+            )
+            makeGroup(isOn: level == 0) {
+                if case .slider(let range) = configs.presentation {
+                    Slider(value: doubleBinding, in: Double(range.lowerBound)...Double(range.upperBound)) {
+                        Text(configs.label)
+                    }
+                } else {
+                    TextField(configs.label, value: doubleBinding, format: .number)
+                        .multilineTextAlignment(.trailing)
                 }
-            } else {
-                TextField(configs.label, value: doubleBinding, format: .number)
-                    .multilineTextAlignment(.trailing)
             }
         }
     }
@@ -678,11 +711,13 @@ extension CGFloat : FormUIProviding {
 extension CGPoint : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            if case .unitPoint = configs.presentation {
-                PointEditor(value)
-            } else {
-                XYEditor(value, label: configs.last(\.label2Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                if case .unitPoint = configs.presentation {
+                    PointEditor(value)
+                } else {
+                    XYEditor(value, label: configs.last(\.label2Value))
+                }
             }
         }
     }
@@ -691,11 +726,13 @@ extension CGPoint : FormUIProviding {
 extension UnitPoint : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            if case .unitPoint = configs.presentation {
-                PointEditor(value)
-            } else {
-                XYEditor(value, label: configs.last(\.label2Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                if case .unitPoint = configs.presentation {
+                    PointEditor(value)
+                } else {
+                    XYEditor(value, label: configs.last(\.label2Value))
+                }
             }
         }
     }
@@ -704,8 +741,10 @@ extension UnitPoint : FormUIProviding {
 extension CGSize : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            XYEditor(value, label: configs.last(\.label2Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                XYEditor(value, label: configs.last(\.label2Value))
+            }
         }
     }
 }
@@ -713,8 +752,10 @@ extension CGSize : FormUIProviding {
 extension CGRect : FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
-            XYZWEditor(value, label: configs.last(\.label4Value))
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            GroupContainer(value, configs: configs, useVStackAsContainer: true, level: level) {
+                XYZWEditor(value, label: configs.last(\.label4Value))
+            }
         }
     }
 }
@@ -722,8 +763,10 @@ extension CGRect : FormUIProviding {
 extension Array : FormUIProviding where Element: FormUIProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        return ArrayContainer(value, configs: configs, level: level) { elementBinding in
-            Element.makeFormUI(elementBinding, level: level + 1, configList: configs.elementConfigs)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            ArrayContainer(value, configs: configs, level: level) { elementBinding in
+                Element.makeFormUI(elementBinding, level: level + 1, configList: configs.elementConfigs)
+            }
         }
     }
 }
@@ -731,9 +774,11 @@ extension Array : FormUIProviding where Element: FormUIProviding {
 extension Optional : FormUIProviding where Wrapped: FormUIProviding & DefaultValueProviding {
     
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        let itemConfigs = configs.elementConfigs
-        return OptionalContainer(value, configs: configs, level: level) { unwrappedBinding in
-            Wrapped.makeFormUI(unwrappedBinding, level: level + 1, configList: itemConfigs)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            let itemConfigs = configs.elementConfigs
+            OptionalContainer(value, configs: configs, level: level) { unwrappedBinding in
+                Wrapped.makeFormUI(unwrappedBinding, level: level + 1, configList: itemConfigs)
+            }
         }
     }
 }
@@ -742,12 +787,14 @@ public extension FormUIProviding where Self: CaseIterable & Hashable {
     
     @MainActor
     static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
-        makeGroup(isOn: level == 0, title: configs.label) {
-            Picker(configs.label, selection: value) {
-                ForEach(Array(Self.allCases), id: \.self) { item in
-                    let label = (item as? any CaseNameProviding)?.displayName ?? String(describing: item)
-                    Text(label)
-                        .tag(item)
+        FormUICustomViewContainer(value, level: level, configs: configs) {
+            makeGroup(isOn: level == 0, title: configs.label) {
+                Picker(configs.label, selection: value) {
+                    ForEach(Array(Self.allCases), id: \.self) { item in
+                        let label = (item as? any CaseNameProviding)?.displayName ?? String(describing: item)
+                        Text(label)
+                            .tag(item)
+                    }
                 }
             }
         }

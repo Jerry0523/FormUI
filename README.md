@@ -63,10 +63,11 @@ $config.makeFormUI(level: -1)
 
 ### Struct Example
 
+`FormUI` automatically re-exports `SwiftUI` (`@_exported import SwiftUI`), so model files only need `import FormUI`:
+
 ```swift
-import SwiftUI
-import simd
 import FormUI
+import simd
 
 @FormUI
 struct TransformSettings: Equatable {
@@ -153,8 +154,6 @@ Property, case, and parameter names are automatically converted from camelCase t
 | `.liftToHeader` | Lifts a property's control into the parent header/action area and propagates upward through wrapper structs and enums. |
 | `.ignore(String...)` | Dynamically hides the specified struct property names, enum case names, or multi-parameter case field names at runtime. |
 | `.elementConfig(FormUIConfig...)` | Forwards configurations (such as `.disclosureGroup()` or `.presentation(...)`) to elements inside an `Array` or `Optional`. |
-| `.customView(any CustomFormUIView.Type)` | Replaces the default generated editor for a property or enum case parameter with a `CustomFormUIView`. |
-| `.customActionView(any CustomFormUIView.Type)` | Renders a custom trailing action view in the header of a `GroupContainer`, `EnumContainer`, or `ArrayContainer` (replacing the default `+` button on arrays). |
 
 Use `@FormUIIgnored` on a struct property or `@FormUIIgnored(_ index: Int? = nil)` on an enum case to omit it from form generation.
 
@@ -186,7 +185,9 @@ struct Shape: Codable {
 - **In the body (`makeFormUI`)**: `Shape` renders `kind`'s associated values (such as `radii` and `isContinuous` when `.roundedRect` is selected) without repeating the `kind` picker, followed by `insets`.
 - **Upward Propagation**: When `Shape` is nested inside an enum case (`Modifier.Value.clipShape(Shape)`), a single-property wrapper struct (`Modifier`), or an array (`[Modifier]`), `makeActionView` automatically propagates upward to the enclosing container's header.
 
-### Custom Views & Action Views (`CustomFormUIView`)
+### Custom Views & Action Views (Global Registration)
+
+To keep data models completely decoupled from UI views (so models compile in unit tests, CLI tools, or separate modules without importing SwiftUI editor views), custom views and header action views are registered globally in your UI layer instead of being referenced inside `@FormUI` or `@FormUIConfig`.
 
 Conform your custom SwiftUI view to `CustomFormUIView`:
 
@@ -199,28 +200,22 @@ public protocol CustomFormUIView: View {
 }
 ```
 
-1. **Whole-Type Custom View (`@FormUI(ToneCurveEditor.self)`)**:
-   ```swift
-   @FormUI(ToneCurveEditor.self)
-   struct ToneCurve {
-       var shadows: Float = 0.1
-       var midtones: Float = 0.5
-       var highlights: Float = 0.9
-   }
-   ```
-2. **Per-Property Custom View (`@FormUIConfig(.customView(GradientStopsEditor.self))`)**:
-   ```swift
-   @FormUIConfig(.customView(GradientStopsEditor.self))
-   var stops: [GradientStop]
-   ```
-3. **Custom Header Action View (`@FormUIConfig(.customActionView(AddModifierMenu.self))`)**:
-   ```swift
-   @FormUIConfig(
-       .customActionView(AddModifierMenu.self),
-       .elementConfig(.disclosureGroup())
-   )
-   var modifiers: [Modifier]
-   ```
+Then register them at app startup (for example, in `App.init()`):
+
+```swift
+// 1. Register a custom view for every occurrence of a Value type (wrapped in GroupContainer by default):
+FormUIRegisterCustomView(ToneCurveEditor.self)
+
+// 2. Register a custom view for a specific struct property via KeyPath (unwrapped by default):
+FormUIRegisterCustomView(GradientStopsEditor.self, for: \CustomLinearGradient.stops)
+
+// 3. Register a custom header action view by Value type or property KeyPath:
+FormUIRegisterActionView(ModifierActionView.self)
+FormUIRegisterActionView(AddModifierMenu.self, for: \Layer.modifiers)
+FormUIRegisterActionView(LayerContentSwitcher.self, for: \Layer.content)
+```
+
+When a custom view is registered, `@FormUI` automatically uses it (`KeyPath` registrations take precedence over type-level registrations). When no custom view is registered, `@FormUI` seamlessly falls back to the auto-synthesized form UI. For tests, you can clear registrations with `FormUIUnregisterCustomView(for:)`, `FormUIUnregisterActionView(for:)`, or `FormUIUnregisterAllCustomViews()`.
 
 ---
 
@@ -229,7 +224,7 @@ public protocol CustomFormUIView: View {
 - **Scalars & Primitives**: `Int`, `Float`, `Double`, `CGFloat`, `Bool`, `String`, `Color`, `UUID`, `URL`
 - **Vectors & Geometry**: `simd_float2`, `simd_float3`, `simd_float4`, `CGPoint`, `UnitPoint`, `CGSize`, `CGRect`, `EdgeInsets`
 - **Collections & Optionals**:
-  - `Array` (where `Element: FormUIProviding`), rendered via `ArrayContainer` with item cards (or `DisclosureGroup` via `.elementConfig(.disclosureGroup())`), native macOS insertion-line drag-and-reorder, delete buttons/context menus, and an Add `Menu` (if `Element: CaseIterable`), an Add `Button` (if `Element: DefaultValueProviding`), a `.customActionView`, or no Add control otherwise.
+  - `Array` (where `Element: FormUIProviding`), rendered via `ArrayContainer` with item cards (or `DisclosureGroup` via `.elementConfig(.disclosureGroup())`), native macOS insertion-line drag-and-reorder, delete buttons/context menus, and an Add `Menu` (if `Element: CaseIterable`), an Add `Button` (if `Element: DefaultValueProviding`), a registered `FormUIRegisterActionView`, or no Add control otherwise.
   - `Optional` (where `Wrapped: FormUIProviding & DefaultValueProviding`), rendered via `OptionalContainer`:
     - If `Wrapped` conforms to `BinaryFloatingPoint` (`Float?`, `Double?`, `CGFloat?`), renders a single numeric `TextField` where clearing the text sets the value to `nil`.
     - For all other types, renders a `Toggle` to switch between `nil` and `Wrapped.defaultValue` with nested editing when non-`nil`.

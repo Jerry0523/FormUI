@@ -1,7 +1,8 @@
+@_exported import SwiftUI
 @_exported import FormUICore
 
 @attached(extension, conformances: FormUIProviding, Codable, CaseIterable, CaseNameProviding, names: arbitrary)
-public macro FormUI(_ customViewClass: (any CustomFormUIView.Type)? = nil) = #externalMacro(
+public macro FormUI() = #externalMacro(
     module: "FormUIMacros",
     type: "FormUIMacro"
 )
