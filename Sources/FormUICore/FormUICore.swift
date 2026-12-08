@@ -120,6 +120,10 @@ public protocol NameProviding {
     var displayName: String { get }
 }
 
+public protocol SystemImageProviding {
+    var systemImageName: String { get }
+}
+
 public protocol CaseNameProviding : NameProviding {
     var caseName: String { get set }
 }
@@ -130,6 +134,15 @@ public protocol CustomFormUIView: View {
     
     @MainActor
     init(_ value: Binding<Value>)
+    
+}
+
+public protocol ConfigurableFormUIView: View {
+    
+    associatedtype Value
+    
+    @MainActor
+    init(_ value: Binding<Value>, configs: [FormUIConfig])
     
 }
 
@@ -223,11 +236,23 @@ public enum FormUIConfig {
     case disclosureGroup(_ isExpanded: Bool = true)
     case disableEnumPicker
     case liftToHeader
+    case dividerBefore
+    case visibleWhenKeyPath(_ keyPath: AnyKeyPath)
+    case hiddenWhenKeyPath(_ keyPath: AnyKeyPath)
     case stringOptions(_ options: [String])
     case stringFontFamilyOptions(_ options: [String])
+    case intOptions(_ options: [(Int, String)])
     case ignored(_ names: [String])
     case elementConfigs(_ configs: [FormUIConfig])
     case keyPath(_ keyPath: AnyKeyPath)
+    
+    public static func visibleWhen<Root>(_ keyPath: KeyPath<Root, Bool>) -> FormUIConfig {
+        .visibleWhenKeyPath(keyPath)
+    }
+    
+    public static func hiddenWhen<Root>(_ keyPath: KeyPath<Root, Bool>) -> FormUIConfig {
+        .hiddenWhenKeyPath(keyPath)
+    }
     
     public static func ignore(_ names: String...) -> FormUIConfig {
         .ignored(names)
@@ -373,6 +398,21 @@ public enum FormUIConfig {
     }
     
     @inlinable
+    public var intOptionsValue: [(Int, String)]? {
+        get {
+            if case .intOptions(let value) = self {
+                return value
+            }
+            return nil
+        }
+        set {
+            if let newValue {
+                self = .intOptions(newValue)
+            }
+        }
+    }
+    
+    @inlinable
     public var stringFontFamilyOptions: [String]? {
         get {
             if case .stringFontFamilyOptions(let value) = self {
@@ -437,6 +477,10 @@ public extension Array where Element == FormUIConfig {
         last(\.stringFontFamilyOptions)
     }
     
+    var intOptions: [(Int, String)]? {
+        last(\.intOptionsValue)
+    }
+    
     var ignoredNames: Set<String> {
         Set(compactMap(\.ignoredValue).flatMap { $0 })
     }
@@ -484,7 +528,13 @@ extension Int : FormUIProviding {
     public static func makeFormUI(_ value: Binding<Self>, level: Int, configList configs: [FormUIConfig]) -> some View {
         FormUICustomViewContainer(value, level: level, configs: configs) {
             makeGroup(isOn: level == 0) {
-                if case .stepper(let step, let range) = configs.presentation {
+                if let options = configs.intOptions {
+                    Picker(configs.label, selection: value) {
+                        ForEach(options, id: \.0) { tag, title in
+                            Text(title).tag(tag)
+                        }
+                    }
+                } else if case .stepper(let step, let range) = configs.presentation {
                     LabeledContent(configs.label) {
                         CustomStepper(value, step: step, in: range)
                     }
@@ -778,6 +828,8 @@ extension Optional : FormUIProviding where Wrapped: FormUIProviding & DefaultVal
             let itemConfigs = configs.keyPath.map { configs.elementConfigs + [.keyPath($0)] } ?? configs.elementConfigs
             OptionalContainer(value, configs: configs, level: level) { unwrappedBinding in
                 AnyView(Wrapped.makeFormUI(unwrappedBinding, level: level + 1, configList: itemConfigs))
+            } actionView: { unwrappedBinding in
+                AnyView(Wrapped.makeActionView(unwrappedBinding, configList: itemConfigs))
             }
         }
     }
@@ -791,9 +843,14 @@ public extension FormUIProviding where Self: CaseIterable & Hashable {
             makeGroup(isOn: level == 0, title: configs.label) {
                 Picker(configs.label, selection: value) {
                     ForEach(Array(Self.allCases), id: \.self) { item in
-                        let label = (item as? any CaseNameProviding)?.displayName ?? String(describing: item)
-                        Text(label)
-                            .tag(item)
+                        let label = (item as? any NameProviding)?.displayName ?? String(describing: item)
+                        if let icon = (item as? any SystemImageProviding)?.systemImageName {
+                            Label(label, systemImage: icon)
+                                .tag(item)
+                        } else {
+                            Text(label)
+                                .tag(item)
+                        }
                     }
                 }
             }

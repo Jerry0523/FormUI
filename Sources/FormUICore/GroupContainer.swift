@@ -18,7 +18,7 @@ public struct CustomActionHost<T>: View {
     }
     
     public var body: some View {
-        if let view = FormUIRegistry.shared.actionView(for: value, keyPath: configs.keyPath) {
+        if let view = FormUIRegistry.shared.actionView(for: value, keyPath: configs.keyPath, configs: configs) {
             view
         }
     }

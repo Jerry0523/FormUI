@@ -230,11 +230,11 @@ public struct FormUIMacro: ExtensionMacro {
         let typeConfigs = extractTypeLevelConfigs(from: structDecl)
         let mergedConfigsExpr = typeConfigs.isEmpty ? "configs" : "[\(typeConfigs)] + configs"
         
-        let formUIProps = try properties.flatMap { property -> [(identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool)] in
+        let formUIProps = try properties.flatMap { property -> [(identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool, hasDividerBefore: Bool, visibilityPredicates: [(keyPathExpr: String, negated: Bool)])] in
             guard property.bindingSpecifier.tokenKind == .keyword(.var) else {
                 return []
             }
-            return try property.bindings.compactMap { binding -> (identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool)? in
+            return try property.bindings.compactMap { binding -> (identifier: TokenSyntax, type: TypeSyntax, rawConfigs: String, isLifted: Bool, hasDividerBefore: Bool, visibilityPredicates: [(keyPathExpr: String, negated: Bool)])? in
                 let isIgnored = property.attributes.contains(where: {
                     $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIIgnored"
                 })
@@ -248,20 +248,29 @@ public struct FormUIMacro: ExtensionMacro {
                     throw FormUIMacroError.propertyTypeMissing(identifier.text)
                 }
                 
-                let configAttr = property.attributes.first(where: {
-                    $0.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIConfig"
-                })
-                let configArgs = configAttr?
-                    .as(AttributeSyntax.self)?
-                    .arguments?
-                    .as(LabeledExprListSyntax.self)
-                let isLifted = configArgs?.contains { $0.expression.isLiftToHeader } ?? false
-                let configExpressions = configArgs?
-                    .map { $0.expression }
-                    .filter { !$0.isLiftToHeader }
+                let configExprList: [ExprSyntax] = property.attributes
+                    .compactMap { $0.as(AttributeSyntax.self) }
+                    .filter { $0.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "FormUIConfig" }
+                    .flatMap { attr -> [ExprSyntax] in
+                        attr.arguments?
+                            .as(LabeledExprListSyntax.self)?
+                            .map { $0.expression } ?? []
+                    }
+                let isLifted = configExprList.contains { $0.isLiftToHeader }
+                let hasDividerBefore = configExprList.contains { $0.isDividerBefore }
+                let visibilityPredicates = configExprList.compactMap { $0.visibilityPredicate }
+                let configExpressions = configExprList
+                    .filter { !$0.isLiftToHeader && !$0.isDividerBefore && $0.visibilityPredicate == nil }
                     .map { "\($0)" }
-                    .joined(separator: ", ") ?? ""
-                return (identifier: identifier, type: type, rawConfigs: configExpressions, isLifted: isLifted)
+                    .joined(separator: ", ")
+                return (
+                    identifier: identifier,
+                    type: type,
+                    rawConfigs: configExpressions,
+                    isLifted: isLifted,
+                    hasDividerBefore: hasDividerBefore,
+                    visibilityPredicates: visibilityPredicates
+                )
             }
         }
         
@@ -294,7 +303,11 @@ public struct FormUIMacro: ExtensionMacro {
         }
         
         let bodyExpr: String
-        if formUIProps.count == 1, let onlyProp = formUIProps.first, !onlyProp.isLifted {
+        if formUIProps.count == 1,
+           let onlyProp = formUIProps.first,
+           !onlyProp.isLifted,
+           !onlyProp.hasDividerBefore,
+           onlyProp.visibilityPredicates.isEmpty {
             let combinedPropConfigs = [typeConfigs, onlyProp.rawConfigs]
                 .filter { !$0.isEmpty }
                 .joined(separator: ", ")
@@ -320,9 +333,19 @@ public struct FormUIMacro: ExtensionMacro {
                     let configExpression = ", level: level + 1, configs: \(configExpressions), \(keyPathItem)"
                     itemExpr = "\(prop.type).makeFormUI(value.\(prop.identifier)\(configExpression))"
                 }
+                let visChecks = prop.visibilityPredicates.map { pred in
+                    pred.negated
+                        ? "!value.wrappedValue[keyPath: \(pred.keyPathExpr)]"
+                        : "value.wrappedValue[keyPath: \(pred.keyPathExpr)]"
+                }
+                let condition = (["!mergedConfigs.ignoredNames.contains(\"\(prop.identifier.text.unbackticked)\")"] + visChecks)
+                    .joined(separator: ", ")
+                let bodyLines = prop.hasDividerBefore
+                    ? "Divider()\n                \(itemExpr)"
+                    : itemExpr
                 return """
-                            if !mergedConfigs.ignoredNames.contains("\(prop.identifier.text.unbackticked)") {
-                                \(itemExpr)
+                            if \(condition) {
+                                \(bodyLines)
                             }
                 """
             }

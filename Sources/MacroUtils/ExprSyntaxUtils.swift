@@ -51,4 +51,33 @@ extension ExprSyntax {
         return false
     }
     
+    public var isDividerBefore: Bool {
+        if let memberAccess = self.as(MemberAccessExprSyntax.self) {
+            return memberAccess.declName.baseName.text == "dividerBefore"
+        }
+        return false
+    }
+    
+    public var visibilityPredicate: (keyPathExpr: String, negated: Bool)? {
+        guard let call = self.as(FunctionCallExprSyntax.self),
+              let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+              let firstArg = call.arguments.first?.expression.trimmedDescription else {
+            return nil
+        }
+        let name = member.declName.baseName.text
+        let negated: Bool
+        switch name {
+        case "visibleWhen", "visibleWhenKeyPath":
+            negated = false
+        case "hiddenWhen", "hiddenWhenKeyPath":
+            negated = true
+        default:
+            return nil
+        }
+        let normalizedKeyPath = firstArg.hasPrefix("\\.")
+            ? "\\Self" + String(firstArg.dropFirst())
+            : firstArg
+        return (keyPathExpr: normalizedKeyPath, negated: negated)
+    }
+    
 }
