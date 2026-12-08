@@ -86,6 +86,7 @@ public struct EnumContainer<T: EnumEditorConstraint, C: View> : View {
                     PickerView()
                     content()
                 }
+                .environment(\.formUIUsesRowLayout, false)
             }
         }
     }

@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 import Testing
 import FormUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 private enum DemoLightKind: String, CaseIterable, Codable, Equatable, Hashable, NameProviding, SystemImageProviding, FormUIProviding {
     case ambient
@@ -143,5 +146,59 @@ struct FormUINewFeaturesTests {
         #expect(opts?.count == 2)
         #expect(opts?[0].0 == 0 && opts?[0].1 == "Circular")
         #expect(opts?[1].0 == 6 && opts?[1].1 == "Hexagon")
+    }
+
+    @Test("GroupContainer suppresses dividers in Form row layout and enables them in stacked containers")
+    @MainActor
+    func testGroupContainerShowsDividersByLayoutContext() {
+        #if canImport(AppKit)
+        final class Box { var value: Bool? }
+        func renderAndCapture(_ view: some View) -> Bool? {
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 320, height: 240)
+            host.layoutSubtreeIfNeeded()
+            return nil
+        }
+
+        let sectionBox = Box()
+        _ = renderAndCapture(
+            Form {
+                GroupContainer(configs: [.label("Content")], level: 0) { showsDividers in
+                    let _ = { sectionBox.value = showsDividers }()
+                    Text("Row")
+                }
+            }
+            .formStyle(.grouped)
+        )
+        #expect(sectionBox.value == false)
+
+        let inheritedSectionBox = Box()
+        _ = renderAndCapture(
+            Form {
+                GroupContainer(configs: [.label("Content")], level: 0) {
+                    GroupContainer(configs: [.label("")], level: 2) { showsDividers in
+                        let _ = { inheritedSectionBox.value = showsDividers }()
+                        Text("Inherited Row")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        )
+        #expect(inheritedSectionBox.value == false)
+
+        let nestedStackBox = Box()
+        _ = renderAndCapture(
+            Form {
+                GroupContainer(configs: [.label("Outer")], level: 1) {
+                    GroupContainer(configs: [.label("")], level: 2) { showsDividers in
+                        let _ = { nestedStackBox.value = showsDividers }()
+                        Text("Stacked Row")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        )
+        #expect(nestedStackBox.value == true)
+        #endif
     }
 }

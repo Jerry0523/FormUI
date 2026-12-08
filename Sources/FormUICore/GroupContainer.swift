@@ -7,6 +7,17 @@
 
 import SwiftUI
 
+private struct FormUIUsesRowLayoutKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+extension EnvironmentValues {
+    public var formUIUsesRowLayout: Bool {
+        get { self[FormUIUsesRowLayoutKey.self] }
+        set { self[FormUIUsesRowLayoutKey.self] = newValue }
+    }
+}
+
 public struct CustomActionHost<T>: View {
     
     private let value: Binding<T>
@@ -26,9 +37,10 @@ public struct CustomActionHost<T>: View {
 
 public struct GroupContainer<ContentView: View, ActionView: View> : View {
     
+    @Environment(\.formUIUsesRowLayout) private var parentUsesRowLayout
     @State private var isExpanded: Bool
     
-    private let content: () -> ContentView
+    private let content: (Bool) -> ContentView
     private let actionView: () -> ActionView
     private let configs: [FormUIConfig]
     private let useVStackAsContainer: Bool
@@ -38,7 +50,7 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
         configs: [FormUIConfig],
         useVStackAsContainer: Bool = false,
         level: Int,
-        @ContentBuilder content: @escaping () -> ContentView,
+        @ContentBuilder content: @escaping (Bool) -> ContentView,
         @ContentBuilder actionView: @escaping () -> ActionView
     ) {
         self.content = content
@@ -47,6 +59,39 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
         self.level = level
         self.useVStackAsContainer = useVStackAsContainer
         self._isExpanded = State(initialValue: configs.disclosureGroup ?? true)
+    }
+    
+    public init(
+        configs: [FormUIConfig],
+        useVStackAsContainer: Bool = false,
+        level: Int,
+        @ContentBuilder content: @escaping () -> ContentView,
+        @ContentBuilder actionView: @escaping () -> ActionView
+    ) {
+        self.init(
+            configs: configs,
+            useVStackAsContainer: useVStackAsContainer,
+            level: level,
+            content: { _ in content() },
+            actionView: actionView
+        )
+    }
+    
+    @MainActor
+    public init<T: FormUIProviding>(
+        _ value: Binding<T>,
+        configs: [FormUIConfig],
+        useVStackAsContainer: Bool = false,
+        level: Int,
+        @ContentBuilder content: @escaping (Bool) -> ContentView
+    ) where ActionView == T.ActionView {
+        self.init(
+            configs: configs,
+            useVStackAsContainer: useVStackAsContainer,
+            level: level,
+            content: content,
+            actionView: { T.makeActionView(value, configList: configs) }
+        )
     }
     
     @MainActor
@@ -58,11 +103,26 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
         @ContentBuilder content: @escaping () -> ContentView
     ) where ActionView == T.ActionView {
         self.init(
+            value,
+            configs: configs,
+            useVStackAsContainer: useVStackAsContainer,
+            level: level,
+            content: { _ in content() }
+        )
+    }
+    
+    public init(
+        configs: [FormUIConfig],
+        useVStackAsContainer: Bool = false,
+        level: Int,
+        @ContentBuilder content: @escaping (Bool) -> ContentView
+    ) where ActionView == EmptyView {
+        self.init(
             configs: configs,
             useVStackAsContainer: useVStackAsContainer,
             level: level,
             content: content,
-            actionView: { T.makeActionView(value, configList: configs) }
+            actionView: { EmptyView() }
         )
     }
     
@@ -76,7 +136,7 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
             configs: configs,
             useVStackAsContainer: useVStackAsContainer,
             level: level,
-            content: content,
+            content: { _ in content() },
             actionView: { EmptyView() }
         )
     }
@@ -85,16 +145,18 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
         let label = configs.label
         let isGroup = level == 0
         makeGroup(isOn: isGroup, title: label, actionView: actionView) {
-            if level < 0 || label.isEmpty || isGroup {
-                content()
+            if isGroup {
+                content(false)
+            } else if level < 0 || label.isEmpty {
+                content(!parentUsesRowLayout)
             } else if configs.disclosureGroup != nil {
                 DisclosureGroup(isExpanded: $isExpanded) {
                     if useVStackAsContainer {
-                        content()
+                        content(!parentUsesRowLayout)
                             .padding(.top, 6)
                     } else {
                         NestedContentContainer {
-                            content()
+                            content(true)
                         }
                             .padding(.top, 6)
                     }
@@ -112,8 +174,9 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
                         Spacer()
                         actionView()
                     }
-                    content()
+                    content(true)
                 }
+                .environment(\.formUIUsesRowLayout, false)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -122,9 +185,10 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
                         actionView()
                     }
                     NestedContentContainer {
-                        content()
+                        content(true)
                     }
                 }
+                .environment(\.formUIUsesRowLayout, false)
             }
         }
     }
@@ -147,6 +211,7 @@ public struct GroupContainer<ContentView: View, ActionView: View> : View {
                 actionView()
             }
         }
+        .environment(\.formUIUsesRowLayout, true)
     } else {
         content()
     }
@@ -207,6 +272,7 @@ public struct NestedContentContainer<Content: View, ActionView: View>: View {
                 }
                 content()
             }
+                .environment(\.formUIUsesRowLayout, false)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, isIndented ? 12 : 0)
                 .padding(.vertical, isIndented ? 6 : 0)

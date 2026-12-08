@@ -153,6 +153,7 @@ public struct ArrayContainer<T: FormUIProviding, C: View> : View {
                         content(elementBinding)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .environment(\.formUIUsesRowLayout, false)
                     .padding(.horizontal, 6)
                     .padding(.bottom, 6)
                     .padding(.top)
@@ -173,6 +174,7 @@ public struct ArrayContainer<T: FormUIProviding, C: View> : View {
                         content(elementBinding)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .environment(\.formUIUsesRowLayout, false)
                     .padding(6)
                 }
                     .contextMenu {

@@ -321,6 +321,7 @@ public struct FormUIMacro: ExtensionMacro {
                 }
             """
         } else {
+            let hasAnyDivider = formUIProps.contains { $0.hasDividerBefore }
             let decls = formUIProps.map { prop -> String in
                 let keyPathItem = ".keyPath(\\Self.\(prop.identifier))"
                 let itemExpr: String
@@ -341,7 +342,7 @@ public struct FormUIMacro: ExtensionMacro {
                 let condition = (["!mergedConfigs.ignoredNames.contains(\"\(prop.identifier.text.unbackticked)\")"] + visChecks)
                     .joined(separator: ", ")
                 let bodyLines = prop.hasDividerBefore
-                    ? "Divider()\n                \(itemExpr)"
+                    ? "if formUIShowsDividers {\n                    Divider()\n                }\n                \(itemExpr)"
                     : itemExpr
                 return """
                             if \(condition) {
@@ -352,10 +353,11 @@ public struct FormUIMacro: ExtensionMacro {
             let groupDecl = decls.isEmpty
                 ? "            EmptyView()"
                 : decls.joined(separator: "\n")
+            let groupClosureHeader = hasAnyDivider ? " { formUIShowsDividers in" : " {"
             bodyExpr = """
                 let mergedConfigs = \(mergedConfigsExpr)
                 FormUICustomViewContainer(value, level: level, configs: mergedConfigs) {
-                    GroupContainer(value, configs: mergedConfigs, level: level) {
+                    GroupContainer(value, configs: mergedConfigs, level: level)\(groupClosureHeader)
             \(groupDecl)
                     }
                 }

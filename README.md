@@ -151,7 +151,7 @@ Property, case, and parameter names are automatically converted from camelCase t
 | `.stringFontFamilyOptions([String])` | Renders `String` as a font-family `Picker` previewing each font. |
 | `.intOptions([(Int, String)])` | Renders `Int` as a tagged `Picker` over `(value, label)` pairs (e.g., `[(0, "Circular"), (5, "5 Blades")]`). |
 | `.disclosureGroup(Bool = true)` | Wraps a nested struct, vector, enum, `Array`, or `Optional` property in a collapsible `DisclosureGroup` (for `Optional`, renders the wrapped type's `ActionView` + enable `Toggle` in the header). |
-| `.dividerBefore` | Renders a `Divider()` before a struct property (automatically omitted when the property is hidden by `.ignore(...)`, `.visibleWhen(...)`, or `.hiddenWhen(...)`). |
+| `.dividerBefore` | Renders a `Divider()` before a struct property inside stacked/nested containers (`VStack` / `DisclosureGroup`). Automatically omitted when the property is hidden or when rendered directly as a grouped `Form` `Section` row (where native row separators already appear). |
 | `.visibleWhen(\Self.predicate)` | Conditionally shows a struct property only when the `Bool` key path evaluates to `true`. Multiple predicates are ANDed. Field remains in `FormUISchema`. |
 | `.hiddenWhen(\Self.predicate)` | Conditionally hides a struct property whenever the `Bool` key path evaluates to `true`. Field remains in `FormUISchema`. |
 | `.disableEnumPicker` | Hides the enum `Picker` while keeping the active case's associated values editable. |
