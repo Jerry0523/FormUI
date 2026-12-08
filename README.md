@@ -149,13 +149,40 @@ Property, case, and parameter names are automatically converted from camelCase t
 | `.presentation(.textEditor)` | Renders `String` using a multi-line `TextEditor` instead of a single-line `TextField`. |
 | `.stringOptions([String])` | Renders `String` as a `Picker` over the provided options. |
 | `.stringFontFamilyOptions([String])` | Renders `String` as a font-family `Picker` previewing each font. |
-| `.disclosureGroup(Bool = true)` | Wraps a nested struct, vector, enum, or array property in a collapsible `DisclosureGroup`. |
+| `.intOptions([(Int, String)])` | Renders `Int` as a tagged `Picker` over `(value, label)` pairs (e.g., `[(0, "Circular"), (5, "5 Blades")]`). |
+| `.disclosureGroup(Bool = true)` | Wraps a nested struct, vector, enum, `Array`, or `Optional` property in a collapsible `DisclosureGroup` (for `Optional`, renders the wrapped type's `ActionView` + enable `Toggle` in the header). |
+| `.dividerBefore` | Renders a `Divider()` before a struct property (automatically omitted when the property is hidden by `.ignore(...)`, `.visibleWhen(...)`, or `.hiddenWhen(...)`). |
+| `.visibleWhen(\Self.predicate)` | Conditionally shows a struct property only when the `Bool` key path evaluates to `true`. Multiple predicates are ANDed. Field remains in `FormUISchema`. |
+| `.hiddenWhen(\Self.predicate)` | Conditionally hides a struct property whenever the `Bool` key path evaluates to `true`. Field remains in `FormUISchema`. |
 | `.disableEnumPicker` | Hides the enum `Picker` while keeping the active case's associated values editable. |
 | `.liftToHeader` | Lifts a property's control into the parent header/action area and propagates upward through wrapper structs and enums. |
 | `.ignore(String...)` | Dynamically hides the specified struct property names, enum case names, or multi-parameter case field names at runtime. |
 | `.elementConfig(FormUIConfig...)` | Forwards configurations (such as `.disclosureGroup()` or `.presentation(...)`) to elements inside an `Array` or `Optional`. |
 
 Use `@FormUIIgnored` on a struct property or `@FormUIIgnored(_ index: Int? = nil)` on an enum case to omit it from form generation.
+
+### Conditional Properties & Dividers
+
+Combine `.visibleWhen`, `.hiddenWhen`, and `.dividerBefore` with computed `Bool` properties on your model to build adaptive inspectors declaratively without writing a custom view:
+
+```swift
+@FormUI
+struct LightSettings {
+    var kind: LightKind = .directional
+    var castsShadow: Bool = false
+
+    @FormUIConfig(.dividerBefore, .visibleWhen(\Self.isSpot), .presentation(.slider(1...85)))
+    var innerConeAngle: Float = 20
+
+    @FormUIConfig(.hiddenWhen(\Self.isAmbient), .visibleWhen(\Self.castsShadow), .presentation(.slider(0...1)))
+    var shadowIntensity: Float = 0.8
+
+    var isSpot: Bool { kind == .spot }
+    var isAmbient: Bool { kind == .ambient }
+}
+```
+
+All properties remain present in synthesized `FormUISchema` metadata regardless of runtime visibility predicates.
 
 ---
 
@@ -189,7 +216,7 @@ struct Shape: Codable {
 
 To keep data models completely decoupled from UI views (so models compile in unit tests, CLI tools, or separate modules without importing SwiftUI editor views), custom views and header action views are registered globally in your UI layer instead of being referenced inside `@FormUI` or `@FormUIConfig`.
 
-Conform your custom SwiftUI view to `CustomFormUIView`:
+Conform your custom SwiftUI view to `CustomFormUIView`—or to `ConfigurableFormUIView` when a reusable picker or editor needs the property's `[FormUIConfig]` (such as `configs.label`):
 
 ```swift
 public protocol CustomFormUIView: View {
@@ -197,6 +224,13 @@ public protocol CustomFormUIView: View {
 
     @MainActor
     init(_ value: Binding<Value>)
+}
+
+public protocol ConfigurableFormUIView: View {
+    associatedtype Value
+
+    @MainActor
+    init(_ value: Binding<Value>, configs: [FormUIConfig])
 }
 ```
 
@@ -209,10 +243,14 @@ FormUIRegisterCustomView(ToneCurveEditor.self)
 // 2. Register a custom view for a specific struct property via KeyPath (unwrapped by default):
 FormUIRegisterCustomView(GradientStopsEditor.self, for: \CustomLinearGradient.stops)
 
-// 3. Register a custom view for an enum case associated value via its synthesized accessor KeyPath:
+// 3. Register a reusable ConfigurableFormUIView across multiple properties (each uses its own .label(...)):
+FormUIRegisterCustomView(ImageMediaPicker.self, for: \MaterialSurface.normalMapID)
+FormUIRegisterCustomView(ImageMediaPicker.self, for: \MaterialSurface.roughnessMapID)
+
+// 4. Register a custom view for an enum case associated value via its synthesized accessor KeyPath:
 FormUIRegisterCustomView(CustomShapeIDPicker.self, for: \Asset.Shape.Kind.customValue)
 
-// 4. Register a custom header action view by Value type or KeyPath:
+// 5. Register a custom header action view by Value type or KeyPath (supports both CustomFormUIView and ConfigurableFormUIView):
 FormUIRegisterActionView(ModifierActionView.self)
 FormUIRegisterActionView(AddModifierMenu.self, for: \Layer.modifiers)
 FormUIRegisterActionView(LayerContentSwitcher.self, for: \Layer.content)
@@ -232,8 +270,9 @@ When a custom view is registered, `@FormUI` automatically uses it (`KeyPath` reg
   - `Array` (where `Element: FormUIProviding`), rendered via `ArrayContainer` with item cards (or `DisclosureGroup` via `.elementConfig(.disclosureGroup())`), native macOS insertion-line drag-and-reorder, delete buttons/context menus, and an Add `Menu` (if `Element: CaseIterable`), an Add `Button` (if `Element: DefaultValueProviding`), a registered `FormUIRegisterActionView`, or no Add control otherwise.
   - `Optional` (where `Wrapped: FormUIProviding & DefaultValueProviding`), rendered via `OptionalContainer`:
     - If `Wrapped` conforms to `BinaryFloatingPoint` (`Float?`, `Double?`, `CGFloat?`), renders a single numeric `TextField` where clearing the text sets the value to `nil`.
-    - For all other types, renders a `Toggle` to switch between `nil` and `Wrapped.defaultValue` with nested editing when non-`nil`.
-- **Simple Enums**: Any `CaseIterable & Hashable` enum conforming to `FormUIProviding` automatically receives a default `Picker`-based `makeFormUI`.
+    - When configured with `.disclosureGroup(...)`, renders a collapsible `DisclosureGroup` (when non-`nil`) whose header displays the label, `Wrapped.makeActionView`, and the enable `Toggle`.
+    - For all other types, renders a header with the label, `Wrapped.makeActionView` (when non-`nil`), and a `Toggle` to switch between `nil` and `Wrapped.defaultValue` with nested editing when non-`nil`.
+- **Simple Enums**: Any `CaseIterable & Hashable` enum conforming to `FormUIProviding` automatically receives a default `Picker`-based `makeFormUI` (using `NameProviding.displayName` when available and rendering `Label(..., systemImage:)` when conforming to `SystemImageProviding`).
 
 ---
 
